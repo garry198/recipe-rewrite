@@ -138,6 +138,7 @@ ADAPT_DISH_TYPES_RAW = os.getenv("ADAPT_DISH_TYPES", "").strip()
 ADAPT_MARKET = os.getenv("ADAPT_MARKET", "US")
 ADAPT_LOCALE = os.getenv("ADAPT_LOCALE", "en_US")
 ADAPT_STATUS = os.getenv("ADAPT_STATUS", "active").lower()
+TRANSLATE_STATUS = os.getenv("TRANSLATE_STATUS", "draft").lower()
 ADAPT_FORCE = os.getenv("ADAPT_FORCE", "0").lower() in {"1", "true", "yes", "on"}
 FORCE_KEEP_DISH_NAME = os.getenv("FORCE_KEEP_DISH_NAME", "1").lower() in {"1", "true", "yes", "on"}
 VALID_ADAPT_STATUSES = ("draft", "active", "archived")
@@ -1536,6 +1537,49 @@ def create_force_backup(
     return jsonl_path, meta_path, before_by_recipe
 
 
+def fetch_translate_backup_rows(
+    connection: mariadb.Connection,
+    source_ids: Sequence[int],
+    market: str,
+    locale: str,
+) -> list[dict[str, Any]]:
+    """Возвращает существующие строки recipe_rewrite целевой локали, которые будут перезаписаны при translate."""
+    if not source_ids:
+        return []
+    placeholders = ", ".join("?" for _ in source_ids)
+    sql = (
+        "SELECT t.* FROM recipe_rewrite t "
+        "JOIN recipe_rewrite src "
+        "ON src.recipe_id = t.recipe_id AND src.variant_type = t.variant_type "
+        f"WHERE src.id IN ({placeholders}) AND t.market = ? AND t.locale = ? "
+        "ORDER BY t.id"
+    )
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(sql, tuple(source_ids) + (market, locale))
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+
+
+def create_translate_backup(
+    connection: mariadb.Connection,
+    source_ids: Sequence[int],
+    market: str,
+    locale: str,
+    backups_dir: Path,
+    ts: str,
+) -> tuple[Path, list[dict[str, Any]]]:
+    """Создаёт компактный JSONL-бэкап затрагиваемых строк перед боевой записью translate."""
+    rows = fetch_translate_backup_rows(connection, source_ids, market, locale)
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    jsonl_path = backups_dir / f"translate_{locale}_{ts}.jsonl"
+    with jsonl_path.open("w", encoding="utf-8", newline="\n") as fh:
+        for row in rows:
+            fh.write(json.dumps(row, ensure_ascii=False, default=_json_default) + "\n")
+    return jsonl_path, rows
+
+
 def update_force_backup_meta(meta_path: Path, touched_ids: Sequence[int], inserted_ids: Sequence[int]) -> None:
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     meta["touched_ids"] = sorted({int(x) for x in touched_ids})
@@ -1735,7 +1779,7 @@ def save_adapted_recipe(
     sql = build_adapt_insert_sql(force=force, keep_dish_name=keep_dish_name)
     _norm_dn = globals().get("normalize_dish_name")
     raw_dish_name = source_row.get("dish_name") or ""
-    dish_name_out = _norm_dn(raw_dish_name) if _norm_dn else raw_dish_name
+    dish_name_out = _norm_dn(raw_dish_name, locale="en_US") if _norm_dn else raw_dish_name
     params = (
         int(source_row["recipe_id"]),
         market,
@@ -1776,7 +1820,7 @@ def build_rewrite_update_sql() -> str:
 def build_translate_insert_sql() -> str:
     return """
         INSERT INTO recipe_rewrite (
-            recipe_id, market, locale, variant_type, dish_name_variant, ingredients_list_variant,
+            recipe_id, market, locale, variant_type, status, dish_name_variant, ingredients_list_variant,
             cooking_instructions_variant, instructions_hash, serves, dish_cost_serves, needs_reprice,
             prep_time_minutes, cook_time_minutes, currency,
             calories_per_person, proteins_per_person, fats_per_person,
@@ -1784,7 +1828,7 @@ def build_translate_insert_sql() -> str:
             ai_model, created_at, updated_at
         )
         SELECT
-            recipe_id, ?, ?, variant_type, ?, ?, ?, ?,
+            recipe_id, ?, ?, variant_type, ?, ?, ?, ?, ?,
             serves, serves, 1, prep_time_minutes, cook_time_minutes, ?,
             calories_per_person, proteins_per_person, fats_per_person,
             carbohydrates_per_person, netcarbs_per_person,
@@ -1793,6 +1837,7 @@ def build_translate_insert_sql() -> str:
         WHERE id = ?
         ON DUPLICATE KEY UPDATE
             id = LAST_INSERT_ID(id),
+            status = VALUES(status),
             dish_name_variant = VALUES(dish_name_variant),
             ingredients_list_variant = VALUES(ingredients_list_variant),
             cooking_instructions_variant = VALUES(cooking_instructions_variant),
@@ -1819,10 +1864,10 @@ def save_rewritten_recipe(connection: mariadb.Connection, source_row_id: int, da
 
         elif APP_MODE == "translate":
             _norm_dn = globals().get("normalize_dish_name")
-            dish_name_out = _norm_dn(data.dish_name) if _norm_dn else data.dish_name
+            dish_name_out = _norm_dn(data.dish_name, locale=TARGET_LOCALE) if _norm_dn else data.dish_name
             cursor.execute(build_translate_insert_sql(), (
-                TARGET_MARKET, TARGET_LOCALE, dish_name_out, data.ingredients_list, data.cooking_instructions,
-                instructions_hash, TARGET_CURRENCY,
+                TARGET_MARKET, TARGET_LOCALE, TRANSLATE_STATUS, dish_name_out, data.ingredients_list,
+                data.cooking_instructions, instructions_hash, TARGET_CURRENCY,
                 ai_model, source_row_id,
             ))
             return getattr(cursor, "lastrowid", None)
@@ -2449,6 +2494,10 @@ def build_batch_prompt(rows: Sequence[dict[str, Any]]) -> str:
 def validate_locale_env_sync() -> None:
     if APP_MODE != "translate":
         return
+    if TRANSLATE_STATUS not in VALID_ADAPT_STATUSES:
+        raise ValueError(
+            f"Недопустимое значение TRANSLATE_STATUS={TRANSLATE_STATUS!r}. Допустимо: {', '.join(VALID_ADAPT_STATUSES)}"
+        )
     mismatches = []
     if TARGET_LANG != LOCALE.meta.lang.lower():
         mismatches.append(f"TARGET_LANG={TARGET_LANG!r} != locale.meta.lang={LOCALE.meta.lang!r}")
@@ -2684,7 +2733,10 @@ def main() -> int:
     missing_qty_ids: list[int] = []
     recipe_ref_ids: list[int] = []
     skipped_exists_ids: list[int] = []
-    ids_out_file = IDS_OUT_DIR / f"rewrite_ids_{APP_MODE}_{run_ts}.txt"
+    if APP_MODE == "translate":
+        ids_out_file = IDS_OUT_DIR / f"rewrite_ids_translate_{TARGET_LOCALE}_{run_ts}.txt"
+    else:
+        ids_out_file = IDS_OUT_DIR / f"rewrite_ids_{APP_MODE}_{run_ts}.txt"
     total_saved_ids = 0
     force_meta_path: Path | None = None
     before_by_recipe: dict[int, dict[str, Any]] = {}
@@ -2741,6 +2793,16 @@ def main() -> int:
         ]
         batches = [[int(r["recipe_id"]) for r in b] for b in batches_rows]
     else:
+        if APP_MODE == "translate" and not DRY_RUN and rewrite_ids:
+            try:
+                bkp_jsonl, bkp_rows = create_translate_backup(
+                    connection, rewrite_ids, TARGET_MARKET, TARGET_LOCALE, BACKUPS_DIR, run_ts,
+                )
+                LOGGER.info(f"Резервная копия translate создана: {bkp_jsonl} ({len(bkp_rows)} строк)")
+            except OSError as exc:
+                LOGGER.error(f"Не удалось записать резервную копию translate до запуска API: {exc}")
+                connection.close()
+                return 1
         batches_rows = []
         batches = [rewrite_ids[i:i + FETCH_SIZE] for i in range(0, len(rewrite_ids), FETCH_SIZE)]
 

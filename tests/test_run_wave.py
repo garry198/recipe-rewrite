@@ -200,5 +200,75 @@ with tempfile.TemporaryDirectory() as tmp:
           and flt.filter(rec_w2) is False
           and flt.filter(rec_err) is True)
 
+    # 12. r19.2: режим translate в wave_helper.py (параметры, локали fr_FR/de_DE, статус draft по умолчанию, отказ без -Locale, исключения)
+    env_tr_fr = wh.build_wave_env(ids=[10, 20, 30], exclude_ids=[20], mode="translate", locale="fr_FR")
+    check("translate fr_FR env defaults: DRY_RUN=1, status=draft, market=fr, prompt=fr_v4, excludes applied",
+          env_tr_fr["APP_MODE"] == "translate"
+          and env_tr_fr["DRY_RUN"] == "1"
+          and env_tr_fr["TARGET_LOCALE"] == "fr_FR"
+          and env_tr_fr["TARGET_LANG"] == "fr"
+          and env_tr_fr["TARGET_MARKET"] == "fr"
+          and env_tr_fr["TARGET_CURRENCY"] == "EUR"
+          and env_tr_fr["TRANSLATE_STATUS"] == "draft"
+          and env_tr_fr["TRANSLATE_IDS"] == "10,30"
+          and "fr_v4" in env_tr_fr["PROMPT_FILE_TRANSLATE"])
+
+    env_tr_de = wh.build_wave_env(ids=[100], mode="translate", locale="de_DE", status="active", live=True)
+    check("translate de_DE live + active env",
+          env_tr_de["DRY_RUN"] == "0"
+          and env_tr_de["TARGET_LOCALE"] == "de_DE"
+          and env_tr_de["TARGET_LANG"] == "de"
+          and env_tr_de["TARGET_MARKET"] == "de"
+          and env_tr_de["TRANSLATE_STATUS"] == "active"
+          and "de_v1" in env_tr_de["PROMPT_FILE_TRANSLATE"])
+
+    # Отказ без -Locale в CLI wave_helper.py prepare --mode translate
+    proc_no_loc = subprocess.run(
+        [sys.executable, str(HERE / "tools" / "wave_helper.py"), "prepare", "--mode", "translate", "--ids", "10,20"],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    check("CLI prepare --mode translate without --locale fails",
+          proc_no_loc.returncode != 0 and "Locale" in proc_no_loc.stderr,
+          f"rc={proc_no_loc.returncode} err={proc_no_loc.stderr!r}")
+
+    # В translate wave_exclude.txt (например 1570) НЕ применяется без явного --exclude
+    proc_tr_no_excl = subprocess.run(
+        [
+            sys.executable, str(HERE / "tools" / "wave_helper.py"), "prepare",
+            "--mode", "translate", "--locale", "fr_FR", "--ids", "1570,2248",
+            "--exclude-file", str(repo_excl),
+        ],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    tr_no_excl_data = json.loads(proc_tr_no_excl.stdout)
+    check("translate ignores wave_exclude.txt unless -Exclude is passed",
+          proc_tr_no_excl.returncode == 0 and tr_no_excl_data["ids"] == [1570, 2248] and tr_no_excl_data["exclude"] == [])
+
+    # Отказ run_wave.ps1 -Mode translate без -Locale (проверка без БД и API)
+    proc_ps_no_loc = subprocess.run(
+        ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "tools" / "run_wave.ps1"), "-Mode", "translate", "-Ids", "10"],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    check("run_wave.ps1 -Mode translate without -Locale fails",
+          proc_ps_no_loc.returncode != 0,
+          f"rc={proc_ps_no_loc.returncode}")
+
+    # summary.md для translate содержит recipe_rewrite.id и путь logs/rewrite_ids_translate_fr_FR_<ts>.txt
+    run_log_tr = tmp_path / "run_tr.log"
+    run_log_tr.write_text(
+        "2026-12-01 12:00:00 | INFO | [API] ID 10 | Порции: 4 -> 4\n"
+        "2026-12-01 12:00:01 | INFO | Файл ID для cost-nutrients: logs\\rewrite_ids_translate_fr_FR_20261201_120000.txt (1 ID)\n",
+        encoding="utf-8",
+    )
+    sum_tr = tmp_path / "summary_tr.md"
+    wh.write_wave_summary(sum_tr, run_log_tr, env_tr_fr, exit_code=0, ts="20261201_120000")
+    sum_tr_text = sum_tr.read_text(encoding="utf-8")
+    check("summary.md for translate documents recipe_rewrite.id, locale, status, and cost ids path",
+          "APP_MODE=translate" in sum_tr_text
+          and "fr_FR" in sum_tr_text
+          and "draft" in sum_tr_text
+          and "recipe_rewrite.id" in sum_tr_text
+          and "rewrite_ids_translate_fr_FR_20261201_120000.txt" in sum_tr_text)
+
 print(f"\nИТОГО run_wave: {'все тесты пройдены' if not fails else f'упало {len(fails)}: {fails}'}")
 sys.exit(1 if fails else 0)

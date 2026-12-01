@@ -108,16 +108,25 @@ def _normalize_word(
     return word
 
 
-def normalize_dish_name(name: str, config_path: Path | None = None) -> str:
-    """Приводит название блюда к единому виду (Low-Carb, Title Case для ALL CAPS, малые слова, аббревиатуры).
+def normalize_dish_name(
+    name: str,
+    config_path: Path | None = None,
+    locale: str = "en_US",
+) -> str:
+    """Приводит название блюда к единому виду.
 
-    Идемпотентна: normalize_dish_name(normalize_dish_name(x)) == normalize_dish_name(x).
+    Полные правила (Low-Carb, Title Case для ALL CAPS, малые слова, аббревиатуры)
+    применяются только для locale == 'en_US'. Для остальных локалей выполняется
+    только нормализация пробелов (NBSP, U+202F и т. п.) и strip без изменения регистра.
+    Идемпотентна: normalize_dish_name(normalize_dish_name(x, locale=l), locale=l) == normalize_dish_name(x, locale=l).
     """
     if not name:
         return ""
     text = _UNICODE_SPACES_RE.sub(" ", name).strip()
     if not text:
         return ""
+    if (locale or "").strip() != "en_US":
+        return text
 
     abbreviations, small_words = load_dish_name_config(config_path)
 

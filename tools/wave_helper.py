@@ -15,6 +15,13 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+import yaml
+
+VALID_MODES = ("adapt", "translate")
+VALID_TRANSLATE_LOCALES = ("fr_FR", "de_DE")
+VALID_TRANSLATE_STATUSES = ("draft", "active")
+_DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 def parse_ids_text(text: str) -> list[int]:
     """Извлекает уникальные положительные int ID из текста (комментарии #, пустые строки, запятые/пробелы)."""
@@ -47,6 +54,27 @@ def merge_excludes(exclude_file: Path | None, extra_exclude: str = "") -> list[i
     return sorted(set(base) | set(extra))
 
 
+def load_translate_locale_meta(locale: str, repo_root: Path | None = None) -> dict[str, str]:
+    """Читает meta-параметры локали из locales/<locale>.yaml."""
+    if locale not in VALID_TRANSLATE_LOCALES:
+        raise ValueError(
+            f"Недопустимая локаль {locale!r} для translate. Допустимо: {', '.join(VALID_TRANSLATE_LOCALES)}"
+        )
+    root = repo_root if repo_root is not None else _DEFAULT_REPO_ROOT
+    yaml_path = root / "locales" / f"{locale}.yaml"
+    if not yaml_path.is_file():
+        raise ValueError(f"Файл локали не найден: {yaml_path}")
+    raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
+    meta = raw.get("meta") or {}
+    return {
+        "locale": str(meta.get("locale") or locale),
+        "lang": str(meta.get("lang") or ""),
+        "market": str(meta.get("market") or ""),
+        "currency": str(meta.get("currency") or ""),
+        "prompt_file": str(meta.get("prompt_file") or ""),
+    }
+
+
 def build_wave_env(
     ids: Sequence[int] = (),
     limit: int = 0,
@@ -54,7 +82,41 @@ def build_wave_env(
     live: bool = False,
     exclude_ids: Sequence[int] = (),
     scale: int = 0,
+    mode: str = "adapt",
+    locale: str = "",
+    status: str = "",
+    repo_root: Path | None = None,
 ) -> dict[str, str]:
+    mode_norm = (mode or "adapt").strip().lower()
+    if mode_norm not in VALID_MODES:
+        raise ValueError(f"Недопустимый режим {mode!r}. Допустимо: {', '.join(VALID_MODES)}")
+
+    if mode_norm == "translate":
+        if not locale:
+            raise ValueError("Для режима translate обязателен параметр -Locale (fr_FR или de_DE).")
+        meta = load_translate_locale_meta(locale, repo_root=repo_root)
+        st = (status or "draft").strip().lower()
+        if st not in VALID_TRANSLATE_STATUSES:
+            raise ValueError(
+                f"Недопустимый статус {st!r} для translate. Допустимо: {', '.join(VALID_TRANSLATE_STATUSES)}"
+            )
+        excl_set = set(exclude_ids)
+        filtered_ids = [int(x) for x in ids if int(x) not in excl_set]
+        if not filtered_ids:
+            raise ValueError("Для режима translate необходимо указать -Ids или -IdsFile (непустой список после -Exclude).")
+        return {
+            "APP_MODE": "translate",
+            "DRY_RUN": "0" if live else "1",
+            "TRANSLATE_IDS": ",".join(str(x) for x in filtered_ids),
+            "TARGET_LOCALE": meta["locale"],
+            "TARGET_LANG": meta["lang"].lower(),
+            "TARGET_MARKET": meta["market"],
+            "TARGET_CURRENCY": meta["currency"],
+            "PROMPT_FILE_TRANSLATE": meta["prompt_file"],
+            "TRANSLATE_STATUS": st,
+            "TRANSLATE_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
+        }
+
     env: dict[str, str] = {
         "APP_MODE": "adapt",
         "DRY_RUN": "0" if live else "1",
@@ -72,6 +134,13 @@ def build_wave_env(
 
 
 def wave_signature(env: dict[str, str]) -> str:
+    if env.get("APP_MODE") == "translate":
+        raw = (
+            f"mode=translate|locale={env.get('TARGET_LOCALE', '')}|"
+            f"status={env.get('TRANSLATE_STATUS', 'draft')}|"
+            f"ids={env.get('TRANSLATE_IDS', '')}"
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
     raw = (
         f"ids={env.get('ADAPT_IDS', '')}|limit={env.get('ADAPT_LIMIT', '')}|"
         f"force={env.get('ADAPT_FORCE', '0')}|scale={env.get('RESCALE_TARGET_SERVINGS', '')}|"
@@ -161,16 +230,29 @@ def write_wave_summary(
     parsed = parse_run_log(log_text)
     mode_label = "LIVE (DRY_RUN=0)" if env.get("DRY_RUN") == "0" else "DRY_RUN (DRY_RUN=1)"
 
+    app_mode = env.get("APP_MODE", "adapt")
     lines = [
         f"# Wave summary — {ts}",
         "",
         "## Параметры запуска",
-        f"- Режим: **{mode_label}**",
-        f"- `ADAPT_IDS`: `{env.get('ADAPT_IDS') or '(по LIMIT)'}`",
-        f"- `ADAPT_LIMIT`: `{env.get('ADAPT_LIMIT') or '(из .env)'}`",
-        f"- `ADAPT_FORCE`: `{env.get('ADAPT_FORCE', '0')}`",
-        f"- `RESCALE_TARGET_SERVINGS`: `{env.get('RESCALE_TARGET_SERVINGS') or '(из .env)'}`",
-        f"- `ADAPT_EXCLUDE_IDS`: `{env.get('ADAPT_EXCLUDE_IDS') or '-'}`",
+        f"- Режим: **{mode_label}** (`APP_MODE={app_mode}`)",
+    ]
+    if app_mode == "translate":
+        lines.extend([
+            f"- Целевая локаль: `{env.get('TARGET_LOCALE', '')}` (`market={env.get('TARGET_MARKET', '')}`, `currency={env.get('TARGET_CURRENCY', '')}`)",
+            f"- Статус записи (`TRANSLATE_STATUS`): `{env.get('TRANSLATE_STATUS', 'draft')}`",
+            f"- `TRANSLATE_IDS` (`recipe_rewrite.id` исходных `en_US` строк): `{env.get('TRANSLATE_IDS') or '-'}`",
+            f"- Исключения (`-Exclude`): `{env.get('TRANSLATE_EXCLUDE_IDS') or '-'}`",
+        ])
+    else:
+        lines.extend([
+            f"- `ADAPT_IDS` (`recipes3.id`): `{env.get('ADAPT_IDS') or '(по LIMIT)'}`",
+            f"- `ADAPT_LIMIT`: `{env.get('ADAPT_LIMIT') or '(из .env)'}`",
+            f"- `ADAPT_FORCE`: `{env.get('ADAPT_FORCE', '0')}`",
+            f"- `RESCALE_TARGET_SERVINGS`: `{env.get('RESCALE_TARGET_SERVINGS') or '(из .env)'}`",
+            f"- `ADAPT_EXCLUDE_IDS`: `{env.get('ADAPT_EXCLUDE_IDS') or '-'}`",
+        ])
+    lines.extend([
         f"- Код выхода: `{exit_code}`",
         f"- Лог консоли: `{run_log_path.name}`",
         "",
@@ -180,7 +262,7 @@ def write_wave_summary(
         f"- Обработано рецептов: {len(parsed['processed_ids'])}",
         f"- Пропущено / замечания по отбору: {len(parsed['skipped'])}",
         f"- Файл ID для cost-nutrients: {parsed['ids_file_line'] or 'нет (DRY_RUN или 0 записей)'}",
-    ]
+    ])
     if parsed["last_progress_line"]:
         lines.append(f"- Последний прогресс: {parsed['last_progress_line']}")
 
@@ -257,6 +339,9 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_prep = sub.add_parser("prepare")
+    p_prep.add_argument("--mode", default="adapt", choices=VALID_MODES)
+    p_prep.add_argument("--locale", default="")
+    p_prep.add_argument("--status", default="")
     p_prep.add_argument("--ids", default="")
     p_prep.add_argument("--ids-file", default="")
     p_prep.add_argument("--limit", type=int, default=0)
@@ -281,10 +366,28 @@ def main() -> int:
             for x in load_ids_file(Path(args.ids_file)):
                 if x not in ids:
                     ids.append(x)
-        excl = merge_excludes(Path(args.exclude_file) if args.exclude_file else None, args.exclude)
-        env = build_wave_env(ids=ids, limit=args.limit, force=args.force, live=args.live, exclude_ids=excl, scale=args.scale)
+        if args.mode == "translate":
+            excl = sorted(set(parse_ids_text(args.exclude)))
+        else:
+            excl = merge_excludes(Path(args.exclude_file) if args.exclude_file else None, args.exclude)
+        try:
+            env = build_wave_env(
+                ids=ids,
+                limit=args.limit,
+                force=args.force,
+                live=args.live,
+                exclude_ids=excl,
+                scale=args.scale,
+                mode=args.mode,
+                locale=args.locale,
+                status=args.status,
+            )
+        except ValueError as exc:
+            print(f"Ошибка параметров волны: {exc}", file=sys.stderr)
+            return 1
         sig = wave_signature(env)
-        print(json.dumps({"ids": ids, "exclude": excl, "env": env, "signature": sig}, ensure_ascii=False))
+        final_ids = parse_ids_text(env.get("TRANSLATE_IDS", "")) if args.mode == "translate" else ids
+        print(json.dumps({"ids": final_ids, "exclude": excl, "env": env, "signature": sig}, ensure_ascii=False))
         return 0
 
     if args.cmd == "summarize":

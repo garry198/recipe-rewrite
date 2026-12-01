@@ -46,6 +46,22 @@ for label, raw, expected in CASES:
     got2 = normalize_dish_name(got)
     check(f"idempotent: {label}", got2, got)
 
+# Кейсы для не-en_US локалей: только нормализация пробелов и strip, регистр не меняется
+NON_EN_CASES: list[tuple[str, str, str, str]] = [
+    ("fr_FR 1. Poulet à la crème (preserved)", "fr_FR", "Poulet à la crème", "Poulet à la crème"),
+    ("de_DE 2. Käsekuchen mit Himbeeren (preserved)", "de_DE", "Käsekuchen mit Himbeeren", "Käsekuchen mit Himbeeren"),
+    ("de_DE 3. Low-Carb Brot (preserved)", "de_DE", "Low-Carb Brot", "Low-Carb Brot"),
+    ("fr_FR 4. NBSP and U+202F normalized, case preserved", "fr_FR", "Gâteau\u00a0au\u202ffromage", "Gâteau au fromage"),
+    ("fr_FR 5. ALL CAPS preserved + strip", "fr_FR", "  CRÈME BRÛLÉE  ", "CRÈME BRÛLÉE"),
+    ("de_DE 6. lowercase low carb not forced to Low-Carb", "de_DE", "low carb brot\u00a0", "low carb brot"),
+]
+
+for label, loc, raw, expected in NON_EN_CASES:
+    got = normalize_dish_name(raw, locale=loc)
+    check(label, got, expected)
+    got2 = normalize_dish_name(got, locale=loc)
+    check(f"idempotent: {label}", got2, got)
+
 # Проверка загрузки словаря из locales/dish_name.yaml
 abbrs, smalls = load_dish_name_config()
 check("dish_name.yaml loads required abbreviations",
@@ -57,10 +73,10 @@ check("dish_name.yaml loads required small words",
 src = (HERE / "rewr-transl.py").read_text(encoding="utf-8")
 check("rewr-transl.py imports normalize_dish_name",
       "from tools.name_normalize import normalize_dish_name" in src, True)
-check("save_adapted_recipe normalizes dish_name_variant on write",
-      "save_adapted_recipe" in src and "_norm_dn(raw_dish_name)" in src, True)
-check("save_rewritten_recipe (translate) normalizes dish_name_variant on write",
-      "_norm_dn(data.dish_name)" in src, True)
+check("save_adapted_recipe normalizes dish_name_variant with en_US",
+      "save_adapted_recipe" in src and '_norm_dn(raw_dish_name, locale="en_US")' in src, True)
+check("save_rewritten_recipe (translate) normalizes dish_name_variant with TARGET_LOCALE",
+      "_norm_dn(data.dish_name, locale=TARGET_LOCALE)" in src, True)
 
 print(f"\nИТОГО name_normalize: {'все тесты пройдены' if not fails else f'упало {len(fails)}: {fails}'}")
 sys.exit(1 if fails else 0)
