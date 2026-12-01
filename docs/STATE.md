@@ -34,9 +34,10 @@
 - r15 — тихая консоль волны (фильтр в `run_wave.ps1`, `ConsoleLogFilter` и файловый лог в `rewr-transl.py`) и передача `env` через `env.json` (`--env-file`) в `summarize` (**слита** в `main`)
 - r16 — правки по независимому ревью без смены версий кэша: точные дроби в скобках, меры упаковок/банок, конфликт метрики и US (>15%), нормализация NBSP + защита парсинга, запись ID-файла до `commit()`, политика масштабирования в `run_hash` без инвалидации, закрепление `requirements.txt` и аудиты БД (**слита** в `main`)
 - r17 — очистка брендов (`tools/brand_cleanup.py`, `locales/brand_neutral.yaml`, тесты) (**слита** в `main`)
-- r18 — нормализация названия блюда при записи в БД (`tools/name_normalize.py`, `locales/dish_name.yaml`: `Low-Carb`, Title Case для ALL CAPS, малые слова, аббревиатуры) без смены версий кэша (в `worker/r18`)
-- r19 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
-- r20 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
+- r18 — нормализация названия блюда при записи в БД (`tools/name_normalize.py`, `locales/dish_name.yaml`: `Low-Carb`, Title Case для ALL CAPS, малые слова, аббревиатуры) без смены версий кэша (**слита** в `main`)
+- r19 — перевод книги (`fr_FR`/`de_DE`): `normalize_dish_name` с полными правилами только для `en_US`, `-Mode translate` в `tools/run_wave.ps1`, компактный бэкап + `tools/rollback_translate.py`, предпроверка `tools/translate_preflight.py` (в `worker/r19`)
+- r20 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+- r21 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
 
 ## Оперативный статус (на 2026-11-25)
 
@@ -63,6 +64,16 @@
 4. `cost-nutrients` считает КБЖУ и цену (`needs_reprice` → `0`).
 5. Claude проверяет КБЖУ и цены; активацию (`UPDATE status='active'`) и правки текста выполняет только владелец.
 6. Откат `FORCE`: `tools/rollback_force.py` по `backups/recipe_rewrite_force_<ts>.jsonl` (`dry-run` по умолчанию, `--apply` для записи).
+
+### Порядок перевода книги (`fr_FR` / `de_DE`)
+1. Предпроверка без API (только `SELECT`): `python tools/translate_preflight.py --ids-file book_ids.txt --locale fr_FR` (или `de_DE`) — проверить `logs/preflight_<locale>_<ts>.csv` и топ-20 отсутствующих слов `cup_grams`.
+2. Dry-run (`-Ids`/`-IdsFile` = `recipe_rewrite.id` исходных `en_US` строк, `-Status` по умолчанию `draft`, `wave_exclude.txt` не применяется):
+   `.\tools\run_wave.ps1 -Mode translate -Locale fr_FR -IdsFile book_ids.txt`
+3. Проверить `logs\waves\<ts>\summary.md`, затем боевой запуск:
+   `.\tools\run_wave.ps1 -Mode translate -Locale fr_FR -IdsFile book_ids.txt -Live`
+   Перед записью создаётся бэкап `backups/translate_<locale>_<ts>.jsonl`, а ID для `cost-nutrients` пишутся до `commit()` в `logs/rewrite_ids_translate_<locale>_<ts>.txt`.
+4. Передать `logs/rewrite_ids_translate_<locale>_<ts>.txt` (указан в `summary.md`) в `cost-nutrients`; после расчёта цен владелец активирует строки (`status='active'`).
+5. Откат волны `translate`: `python tools/rollback_translate.py --backup backups/translate_<locale>_<ts>.jsonl --ids-file logs/rewrite_ids_translate_<locale>_<ts>.txt` (`dry-run` по умолчанию, `--apply` для записи).
 
 Процесс: воркер в `worker/rNN` (локальные коммиты) → `make_review_pack.ps1` → приёмка Claude → слияние владельцем через `.\tools\merge_branch.ps1 worker/rNN` (без GitHub PR).
 
