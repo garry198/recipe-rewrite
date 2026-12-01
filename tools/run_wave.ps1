@@ -1,9 +1,18 @@
-﻿# Запуск волны adapt одной командой (dry-run по умолчанию).
+﻿# Запуск волны adapt или translate одной командой (dry-run по умолчанию).
+# В режиме adapt:     -Ids / -IdsFile = recipes3.id (исключения из wave_exclude.txt + -Exclude).
+# В режиме translate: -Ids / -IdsFile = recipe_rewrite.id исходных en_US строк;
+#                     обязателен -Locale (fr_FR|de_DE); -Status по умолчанию draft;
+#                     wave_exclude.txt не применяется (только явный -Exclude).
 # Примеры:
 #   .\tools\run_wave.ps1 -Ids "2248,2250,2252"
 #   .\tools\run_wave.ps1 -IdsFile wave_a.txt -Live
 #   .\tools\run_wave.ps1 -Limit 10 -Scale 6 -Exclude "1239"
+#   .\tools\run_wave.ps1 -Mode translate -Locale fr_FR -IdsFile book_ids.txt
+#   .\tools\run_wave.ps1 -Mode translate -Locale de_DE -IdsFile book_ids.txt -Status draft -Live
 param(
+    [ValidateSet("adapt", "translate")]
+    [string]$Mode = "adapt",
+    [string]$Locale = "",
     [string]$Ids = "",
     [string]$IdsFile = "",
     [int]$Limit = 0,
@@ -11,6 +20,8 @@ param(
     [switch]$Live,
     [string]$Exclude = "",
     [int]$Scale = 0,
+    [ValidateSet("", "draft", "active")]
+    [string]$Status = "",
     [switch]$Yes
 )
 
@@ -18,11 +29,17 @@ $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $env:PYTHONUTF8 = "1"
 
+if ($Mode -eq "translate" -and -not $Locale) {
+    throw "Для -Mode translate обязателен параметр -Locale (fr_FR или de_DE)."
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $helper = Join-Path $PSScriptRoot "wave_helper.py"
 $excludeFile = Join-Path $repoRoot "wave_exclude.txt"
 
-$prepArgs = @($helper, "prepare", "--exclude-file", $excludeFile)
+$prepArgs = @($helper, "prepare", "--mode", $Mode, "--exclude-file", $excludeFile)
+if ($Locale)  { $prepArgs += @("--locale", $Locale) }
+if ($Status)  { $prepArgs += @("--status", $Status) }
 if ($Ids)     { $prepArgs += @("--ids", $Ids) }
 if ($IdsFile) { $prepArgs += @("--ids-file", $IdsFile) }
 if ($Limit -gt 0) { $prepArgs += @("--limit", "$Limit") }
@@ -37,9 +54,13 @@ $prep = $prepJson | ConvertFrom-Json
 
 $modeText = if ($Live) { "LIVE" } else { "DRY_RUN" }
 $idCount = if ($prep.ids.Count -gt 0) { "$($prep.ids.Count) ID" } else { "limit=$($prep.env.ADAPT_LIMIT)" }
-$scaleText = if ($Scale -gt 0) { "$Scale" } else { "default" }
 $exclText = if ($prep.exclude.Count -gt 0) { ($prep.exclude -join ",") } else { "-" }
-Write-Host "Волна: $modeText | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
+if ($Mode -eq "translate") {
+    Write-Host "Волна [translate]: $modeText | locale=$Locale | status=$($prep.env.TRANSLATE_STATUS) | $idCount (recipe_rewrite.id en_US) | exclude=$exclText"
+} else {
+    $scaleText = if ($Scale -gt 0) { "$Scale" } else { "default" }
+    Write-Host "Волна: $modeText | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
+}
 
 $wavesRoot = Join-Path $repoRoot "logs\waves"
 New-Item -ItemType Directory -Force $wavesRoot | Out-Null
