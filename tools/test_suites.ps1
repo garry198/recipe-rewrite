@@ -14,5 +14,6 @@
     "tests\test_run_wave.py",
     "tests\test_brand_cleanup.py",
     "tests\test_name_normalize.py",
-    "tests\test_translate_wave.py"
+    "tests\test_translate_wave.py",
+    "tests\test_translate_preflight.py"
 )
