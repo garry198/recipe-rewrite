@@ -1735,7 +1735,7 @@ def save_adapted_recipe(
     sql = build_adapt_insert_sql(force=force, keep_dish_name=keep_dish_name)
     _norm_dn = globals().get("normalize_dish_name")
     raw_dish_name = source_row.get("dish_name") or ""
-    dish_name_out = _norm_dn(raw_dish_name) if _norm_dn else raw_dish_name
+    dish_name_out = _norm_dn(raw_dish_name, locale="en_US") if _norm_dn else raw_dish_name
     params = (
         int(source_row["recipe_id"]),
         market,
@@ -1819,7 +1819,7 @@ def save_rewritten_recipe(connection: mariadb.Connection, source_row_id: int, da
 
         elif APP_MODE == "translate":
             _norm_dn = globals().get("normalize_dish_name")
-            dish_name_out = _norm_dn(data.dish_name) if _norm_dn else data.dish_name
+            dish_name_out = _norm_dn(data.dish_name, locale=TARGET_LOCALE) if _norm_dn else data.dish_name
             cursor.execute(build_translate_insert_sql(), (
                 TARGET_MARKET, TARGET_LOCALE, dish_name_out, data.ingredients_list, data.cooking_instructions,
                 instructions_hash, TARGET_CURRENCY,
