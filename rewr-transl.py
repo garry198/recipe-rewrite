@@ -881,7 +881,14 @@ def _rj(vals: list[str]) -> str:
     return sep.join(vals)
 
 
-def _convert_measure(m: re.Match, tail: str) -> str:
+def _find_cup_grams(tail: str, rest: str = "") -> int | None:
+    grams = next((g for k, g in CUP_GRAMS if k in tail), None)
+    if grams is not None or not rest:
+        return grams
+    return next((g for k, g in CUP_GRAMS if k in rest), None)
+
+
+def _convert_measure(m: re.Match, tail: str, rest: str = "") -> str:
     unit = re.sub(r"\s+", " ", m.group("unit").lower().replace(".", ""))
     n1, n2, n3 = m.group("n1"), m.group("n2"), m.group("n3")
     nums = [n for n in (n1, n2) if n]
@@ -894,7 +901,7 @@ def _convert_measure(m: re.Match, tail: str) -> str:
     if unit.startswith(("fl oz", "fluid")):
         return _rj([_fmt_vol(_to_float(n) * 29.57) for n in nums])
     if unit.startswith("cup"):
-        grams = next((g for k, g in CUP_GRAMS if k in tail), None)
+        grams = _find_cup_grams(tail, rest)
         if grams:
             return _rj([_fmt_g(_to_float(n) * grams) for n in nums])
         return _rj([_fmt_vol(_to_float(n) * 240) for n in nums])
@@ -976,8 +983,10 @@ def protect_units(text: str, mapping: dict) -> str:
         line = TEMP_RE.sub(lambda m, ctx=is_oven_ctx: _stash(mapping, "T", _convert_temp(m, ctx)), line)
 
         def q(m, line=line):
-            tail = re.split(r"[,;(]", line[m.end(): m.end() + 40])[0].lower()
-            return _stash(mapping, "Q", _convert_measure(m, tail))
+            after = line[m.end():]
+            tail = re.split(r"[,;(]", after[:40])[0].lower()
+            rest = re.sub(r"\([^)]*\)", " ", after)[:80].lower()
+            return _stash(mapping, "Q", _convert_measure(m, tail, rest))
 
         out.append(TOKEN_RE.sub(q, line))
     return "\n".join(out)

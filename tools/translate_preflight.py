@@ -157,8 +157,10 @@ def analyze_ingredient_line(line: str, ns: dict[str, Any]) -> dict[str, Any]:
         if (("/" in (n1 or "")) or ("/" in (n2 or ""))) and "дробь" not in reasons:
             reasons.append("дробь")
         if unit.startswith("cup"):
-            tail = re.split(r"[,;(]", norm_line[m.end(): m.end() + 40])[0].lower()
-            grams = next((g for k, g in ns["CUP_GRAMS"] if k in tail), None)
+            after = norm_line[m.end():]
+            tail = re.split(r"[,;(]", after[:40])[0].lower()
+            rest = re.sub(r"\([^)]*\)", " ", after)[:80].lower()
+            grams = ns["_find_cup_grams"](tail, rest)
             if grams is None:
                 if "чашка неизвестного продукта -> мл" not in reasons:
                     reasons.append("чашка неизвестного продукта -> мл")
