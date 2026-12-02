@@ -983,7 +983,8 @@ def protect_units(text: str, mapping: dict) -> str:
         line = TEMP_RE.sub(lambda m, ctx=is_oven_ctx: _stash(mapping, "T", _convert_temp(m, ctx)), line)
 
         def q(m, line=line):
-            after = line[m.end():]
+            next_m = TOKEN_RE.search(line, m.end())
+            after = line[m.end(): next_m.start()] if next_m else line[m.end():]
             tail = re.split(r"[,;(]", after[:40])[0].lower()
             rest = re.sub(r"\([^)]*\)", " ", after)[:80].lower()
             return _stash(mapping, "Q", _convert_measure(m, tail, rest))
