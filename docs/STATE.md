@@ -35,9 +35,10 @@
 - r16 — правки по независимому ревью без смены версий кэша: точные дроби в скобках, меры упаковок/банок, конфликт метрики и US (>15%), нормализация NBSP + защита парсинга, запись ID-файла до `commit()`, политика масштабирования в `run_hash` без инвалидации, закрепление `requirements.txt` и аудиты БД (**слита** в `main`)
 - r17 — очистка брендов (`tools/brand_cleanup.py`, `locales/brand_neutral.yaml`, тесты) (**слита** в `main`)
 - r18 — нормализация названия блюда при записи в БД (`tools/name_normalize.py`, `locales/dish_name.yaml`: `Low-Carb`, Title Case для ALL CAPS, малые слова, аббревиатуры) без смены версий кэша (**слита** в `main`)
-- r19 — перевод книги (`fr_FR`/`de_DE`): `normalize_dish_name` с полными правилами только для `en_US`, `-Mode translate` в `tools/run_wave.ps1`, компактный бэкап + `tools/rollback_translate.py`, предпроверка `tools/translate_preflight.py` (в `worker/r19`)
-- r20 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
-- r21 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
+- r19 — перевод книги (`fr_FR`/`de_DE`): `normalize_dish_name` с полными правилами только для `en_US`, `-Mode translate` в `tools/run_wave.ps1`, компактный бэкап + `tools/rollback_translate.py`, предпроверка `tools/translate_preflight.py` (**слита** в `main`)
+- r20 — перевод: 23 новых `cup_grams` в `de_DE.yaml`/`fr_FR.yaml` и двухпроходный поиск продукта после запятой/скобок (в `worker/r20`)
+- r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+- r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
 
 ## Оперативный статус (на 2026-11-25)
 
