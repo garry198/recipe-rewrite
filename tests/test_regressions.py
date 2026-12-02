@@ -184,5 +184,82 @@ check("prep_check seed отсутствует", C.prep_check("1/4 cup roasted re
 check("prep_check sesame seeds не ложное", C.prep_check("1 tbsp sesame seeds", "Sprinkle on top."), lambda x: x == [])
 check("prep_check seed без запятой", C.prep_check("1/4 cup roasted red pepper, peeled, seeded, and chopped", "Peel, seed and chop 1/4 cup roasted red pepper."), lambda x: x == [])
 
+# --- r20: поиск cup_grams после запятой/скобок + новые граммовки для книги (de_DE и fr_FR)
+_LOCALE_NS = {}
+for _loc in ("fr_FR", "de_DE"):
+    _lns = {
+        "re": re, "math": math, "Path": Path, "BASE_DIR": Path(HERE), "TARGET_LOCALE": _loc,
+        "yaml": yaml, "BaseModel": BaseModel, "ConfigDict": ConfigDict, "Field": Field, "ValidationError": ValidationError,
+    }
+    exec(src[src.index("# ================= UNITS_FR"): src.index("# ================= СХЕМЫ ДАННЫХ")], _lns)
+    _LOCALE_NS[_loc] = _lns
+
+
+def _tr_loc(loc: str, text: str) -> str:
+    m = {}
+    prot = _LOCALE_NS[loc]["protect_units"](text, m)
+    return _LOCALE_NS[loc]["restore_units"](prot, m)
+
+
+# r20.1: кейс с запятой (477), скобки, граница следующей меры
+for _loc in ("de_DE", "fr_FR"):
+    check(f"r20.1 (477) {_loc}: zucchini after comma -> 390 g",
+          _tr_loc(_loc, "3 1/4 cups peeled, seeded, and diced zucchini"),
+          lambda x: x == "390 g peeled, seeded, and diced zucchini")
+    check(f"r20.1 {_loc}: parens ignored in second pass",
+          _tr_loc(_loc, "1 cup (packed) spinach"),
+          lambda x: x == "30 g (packed) spinach")
+    check(f"r20.1 {_loc}: water (or almond milk) stays ml/cl",
+          _tr_loc(_loc, "1 cup water (or butter)"),
+          lambda x: x.startswith(("240 ml ", "24 cl ")))
+    check(f"r20.1 {_loc}: water before second cup measure does not leak allulose",
+          _tr_loc(_loc, "1 cup of water with 1 and 3/4 cups of granular allulose."),
+          lambda x: x.startswith(("1 cup", "240 ml of water", "24 cl of water")))
+
+# r20.2: все 23 новые записи cup_grams для de_DE и fr_FR
+_R20_CUP_CASES = [
+    ("1 cup cherry tomatoes, halved", "150 g cherry tomatoes, halved"),
+    ("1 cup grape tomatoes, halved lengthwise", "150 g grape tomatoes, halved lengthwise"),
+    ("1 cup finely chopped Roma tomatoes", "180 g finely chopped Roma tomatoes"),
+    ("1 cup diced tomatoes", "160 g diced tomatoes"),
+    ("1 cup crushed BBQ-flavored pork rinds", "50 g crushed BBQ-flavored pork rinds"),
+    ("1 cup dill pickle slices", "140 g dill pickle slices"),
+    ("1 cup lupini beans", "165 g lupini beans"),
+    ("1 cup diced jicama", "130 g diced jicama"),
+    ("1 cup cooked chickpeas", "165 g cooked chickpeas"),
+    ("1 cup raw walnut halves", "110 g raw walnut halves"),
+    ("1 cup fresh tarragon leaves, chopped", "16 g fresh tarragon leaves, chopped"),
+    ("1 cup chopped chives", "50 g chopped chives"),
+    ("1 cup fresh cranberries", "100 g fresh cranberries"),
+    ("1 cup black currants", "110 g black currants"),
+    ("1 cup sliced olives", "135 g sliced olives"),
+    ("1 cup roasted pepitas", "130 g roasted pepitas"),
+    ("1 cup mixed seeds", "140 g mixed seeds"),
+    ("1 cup plain Greek yogurt", "245 g plain Greek yogurt"),
+    ("1 cup sour cream", "240 g sour cream"),
+    ("1 cup cooked chicken, shredded", "140 g cooked chicken, shredded"),
+    ("1 cup diced mango", "165 g diced mango"),
+    ("1 cup chopped artichoke hearts", "170 g chopped artichoke hearts"),
+    ("1 cup mayonnaise", "225 g mayonnaise"),
+]
+for _loc in ("de_DE", "fr_FR"):
+    for _inp, _exp in _R20_CUP_CASES:
+        check(f"r20.2 {_loc}: {_inp}", _tr_loc(_loc, _inp), lambda x, want=_exp: x == want)
+
+# r20.2: порядок специфичных записей против общих и сохранение жидкостей в мл/cl
+for _loc in ("de_DE", "fr_FR"):
+    check(f"r20.2 order {_loc}: walnuts 115 before walnut 110",
+          _tr_loc(_loc, "1 cup chopped walnuts"), lambda x: x == "115 g chopped walnuts")
+    check(f"r20.2 order {_loc}: sesame seeds 145 before seeds 140",
+          _tr_loc(_loc, "1 cup sesame seeds"), lambda x: x == "145 g sesame seeds")
+    check(f"r20.2 order {_loc}: chia seeds 170 before seeds 140",
+          _tr_loc(_loc, "1 cup chia seeds"), lambda x: x == "170 g chia seeds")
+    check(f"r20.2 order {_loc}: pumpkin seeds 130 before seeds 140",
+          _tr_loc(_loc, "1 cup pumpkin seeds"), lambda x: x == "130 g pumpkin seeds")
+    check(f"r20.2 liquids {_loc}: lemon juice stays ml/cl",
+          _tr_loc(_loc, "1/4 cup lemon juice"), lambda x: x in ("60 ml lemon juice", "6 cl lemon juice"))
+    check(f"r20.2 liquids {_loc}: balsamic vinegar stays ml/cl",
+          _tr_loc(_loc, "1/2 cup balsamic vinegar"), lambda x: x in ("120 ml balsamic vinegar", "12 cl balsamic vinegar"))
+
 print("\nИТОГО:", "все тесты пройдены" if not fails else f"упало {len(fails)}: {fails}")
 sys.exit(1 if fails else 0)

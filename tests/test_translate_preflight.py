@@ -80,6 +80,41 @@ with tempfile.TemporaryDirectory() as tmp:
     check("de_DE cup unknown converts to 240 ml (no cl)",
           "240 ml" in de_rows["1 cup dragonfruit puree"][3])
 
+    # r20.3: проверка preflight на реальных строках из отчёта (477, 274, 950, 1356)
+    report_rows = [
+        {"id": 274, "recipe_id": 274, "locale": "en_US", "ingredients_list_variant": "1 cup crushed BBQ-flavored pork rinds"},
+        {"id": 477, "recipe_id": 477, "locale": "en_US", "ingredients_list_variant": "3 1/4 cups peeled, seeded, and diced zucchini\n1/4 cup lemon juice"},
+        {"id": 950, "recipe_id": 950, "locale": "en_US", "ingredients_list_variant": "1 cup cherry tomatoes, halved"},
+        {"id": 1356, "recipe_id": 1356, "locale": "en_US", "ingredients_list_variant": "1 1/3 cups raw walnut halves"},
+    ]
+    for loc, liq_exp in (("de_DE", "60 ml"), ("fr_FR", "60 ml")):
+        out_r20 = Path(tmp) / f"preflight_{loc}_r20.csv"
+        tp.run_preflight(report_rows, loc, out_r20)
+        with out_r20.open("r", encoding="utf-8-sig", newline="") as fh:
+            r20_by_line = {r[1]: r for r in list(csv.reader(fh))[1:]}
+        ns_loc = tp.load_locale_converter(loc)
+        check(f"r20 preflight {loc}: 477 zucchini -> 390 g and not unknown cup",
+              "3 1/4 cups peeled, seeded, and diced zucchini" in r20_by_line
+              and r20_by_line["3 1/4 cups peeled, seeded, and diced zucchini"][3] == "390 g peeled, seeded, and diced zucchini"
+              and "чашка неизвестного продукта" not in r20_by_line["3 1/4 cups peeled, seeded, and diced zucchini"][4])
+        a274 = tp.analyze_ingredient_line("1 cup crushed BBQ-flavored pork rinds", ns_loc)
+        check(f"r20 preflight {loc}: 274 pork rinds -> 50 g and not flagged",
+              "1 cup crushed BBQ-flavored pork rinds" not in r20_by_line
+              and a274["result"] == "50 g crushed BBQ-flavored pork rinds"
+              and a274["reasons"] == [])
+        a950 = tp.analyze_ingredient_line("1 cup cherry tomatoes, halved", ns_loc)
+        check(f"r20 preflight {loc}: 950 cherry tomatoes -> 150 g and not flagged",
+              "1 cup cherry tomatoes, halved" not in r20_by_line
+              and a950["result"] == "150 g cherry tomatoes, halved"
+              and a950["reasons"] == [])
+        check(f"r20 preflight {loc}: 1356 walnut halves -> 145 g and not unknown cup",
+              "1 1/3 cups raw walnut halves" in r20_by_line
+              and r20_by_line["1 1/3 cups raw walnut halves"][3] == "145 g raw walnut halves"
+              and "чашка неизвестного продукта" not in r20_by_line["1 1/3 cups raw walnut halves"][4])
+        check(f"r20 preflight {loc}: 477 lemon juice stays {liq_exp}",
+              liq_exp in r20_by_line["1/4 cup lemon juice"][3]
+              and "чашка неизвестного продукта" in r20_by_line["1/4 cup lemon juice"][4])
+
 # Проверка что translate_preflight.py не содержит записи в БД или вызовов API
 src_tp = (HERE / "tools" / "translate_preflight.py").read_text(encoding="utf-8")
 check("translate_preflight.py is SELECT-only without Gemini API calls",
