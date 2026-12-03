@@ -210,6 +210,28 @@ _METRIC_LEAD_RE = re.compile(
     r"(?P<uu>fl\.?\s*oz|tsps?|tbsps?|cups?|oz|lbs?)\b)(?P<tail>[^)]*)\)", re.IGNORECASE)
 
 _UNICODE_SPACES_RE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]")
+_UNITS_DATA_CACHE: dict[str, Any] | None = None
+
+
+def load_units_data(base_dir: Path | None = None) -> dict[str, Any]:
+    """Загружает справочник данных единиц измерения из locales/units.yaml."""
+    global _UNITS_DATA_CACHE
+    if _UNITS_DATA_CACHE is not None and base_dir is None:
+        return _UNITS_DATA_CACHE
+    import yaml as _yaml
+    root = base_dir if base_dir is not None else (globals().get("BASE_DIR") or Path(__file__).resolve().parent)
+    path = root / "locales" / "units.yaml"
+    if not path.is_file():
+        raise FileNotFoundError(f"Файл справочника единиц не найден: {path}")
+    raw = _yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Некорректный формат YAML в {path}: ожидается словарь верхнего уровня.")
+    if base_dir is None:
+        _UNITS_DATA_CACHE = raw
+    return raw
+
+
+_UNITS_DATA = load_units_data()
 
 
 def normalize_unicode_spaces(text: str | None) -> str:
@@ -224,30 +246,29 @@ def _metric_us_conflict(m_val: float, m_unit: str, us_val: float, us_unit: str) 
     Возвращает (is_conflict, precise_us_replacement_or_None)."""
     mu = m_unit.lower()
     uu = re.sub(r"\s+", " ", us_unit.lower().replace(".", "").strip())
+    muc = _UNITS_DATA["metric_us_conflict"]
+    thresh = float(muc["threshold"])
     if mu in ("g", "gram", "grams", "kg", "kilogram", "kilograms"):
         m_g = m_val * 1000.0 if mu.startswith("k") else m_val
-        if uu == "oz":
-            u_g = us_val * 28.3495
-        elif uu in ("lb", "lbs"):
-            u_g = us_val * 453.592
-        else:
+        wg = muc["weight_g"]
+        if uu not in wg:
             return False, None
-        if m_g > 0 and abs(m_g - u_g) / m_g > 0.15:
-            if m_g >= 453.592:
-                lb = round(m_g / 453.592, 1)
+        u_g = us_val * float(wg[uu])
+        if m_g > 0 and abs(m_g - u_g) / m_g > thresh:
+            if m_g >= float(wg["lb"]):
+                lb = round(m_g / float(wg["lb"]), 1)
                 return True, f"{lb:g} lb"
-            repl = _grams_to_us(m_g) or f"{round(m_g / 28.3495, 1):g} oz"
+            repl = _grams_to_us(m_g) or f"{round(m_g / float(wg['oz']), 1):g} oz"
             return True, repl
         return False, None
     if mu in ("ml", "milliliter", "milliliters", "l", "liter", "liters", "litre", "litres"):
         m_ml = m_val if mu.startswith("m") else m_val * 1000.0
-        vol_ml = {"tsp": 4.929, "tsps": 4.929, "tbsp": 14.787, "tbsps": 14.787,
-                  "fl oz": 29.574, "cup": 236.588, "cups": 236.588}
+        vol_ml = muc["vol_ml"]
         if uu not in vol_ml:
             return False, None
-        u_ml = us_val * vol_ml[uu]
-        if m_ml > 0 and abs(m_ml - u_ml) / m_ml > 0.15:
-            repl = _metric_to_us(m_val, m_unit) or f"{round(m_ml / 29.574, 1):g} fl oz"
+        u_ml = us_val * float(vol_ml[uu])
+        if m_ml > 0 and abs(m_ml - u_ml) / m_ml > thresh:
+            repl = _metric_to_us(m_val, m_unit) or f"{round(m_ml / float(vol_ml['fl oz']), 1):g} fl oz"
             return True, repl
     return False, None
 
@@ -431,14 +452,12 @@ def _snap(v: Fraction, grid: list) -> Fraction:
     return whole + _nearest(v - whole, grid)
 
 
-_CUP_GRID = [Fraction(0), Fraction(1, 4), Fraction(1, 3), Fraction(1, 2),
-             Fraction(2, 3), Fraction(3, 4), Fraction(1)]
-_QUARTERS = [Fraction(i, 4) for i in range(5)]
-_HALVES = [Fraction(0), Fraction(1, 2), Fraction(1)]
-_TSP_OPTS = [Fraction(1, 8), Fraction(1, 4), Fraction(1, 2), Fraction(3, 4)] + [
-    Fraction(i, 4) for i in range(4, 25)
-]
-_CUP_TBSP = [Fraction(4), Fraction(16, 3), Fraction(8), Fraction(32, 3), Fraction(12), Fraction(16)]
+_GRIDS = _UNITS_DATA["rounding_grids"]
+_CUP_GRID = [Fraction(x) for x in _GRIDS["cup_grid"]]
+_QUARTERS = [Fraction(x) for x in _GRIDS["quarters"]]
+_HALVES = [Fraction(x) for x in _GRIDS["halves"]]
+_TSP_OPTS = [Fraction(x) for x in _GRIDS["tsp_opts"]]
+_CUP_TBSP = [Fraction(x) for x in _GRIDS["cup_tbsp"]]
 
 
 def _kind(unit: str) -> str:
@@ -500,7 +519,7 @@ def _render(v: Fraction, kind: str, allow_change: bool = True) -> str:
         if v == 0:
             v = Fraction(1, 4)
 
-    name = {"tsp": "tsp", "tbsp": "tbsp", "oz": "oz", "floz": "fl oz", "lb": "lb"}[kind]
+    name = _UNITS_DATA["render_unit_names"][kind]
     return f"{_sfmt(v)} {name}"
 
 
@@ -556,16 +575,17 @@ def _egg_to_tbsp(v: Fraction, rest: str) -> str | None:
     if not m or v >= 1:
         return None
     tail = m.group("tail").strip().lower()
-    if tail.startswith("yolk"):   per, name = 1, "egg yolk"
-    elif tail.startswith("white"): per, name = 2, "egg white"
-    else:                          per, name = 3, "beaten egg"
+    egg_tbl = _UNITS_DATA["egg_to_tbsp"]
+    if tail.startswith("yolk"):   per, name = int(egg_tbl["yolk"]), "egg yolk"
+    elif tail.startswith("white"): per, name = int(egg_tbl["white"]), "egg white"
+    else:                          per, name = int(egg_tbl["whole"]), "beaten egg"
     note = re.sub(r",?\s*\b(?:whisked|beaten|lightly beaten)\b", "", m.group("note"), flags=re.I).strip()
     tbsp = _nearest(v * per, [Fraction(i, 2) for i in range(1, 7)])
     return f"{_sfmt(tbsp)} tbsp {name}{note}"
 
 
 _PLUS_RE = re.compile(rf"^\s+(?:plus|\+)\s+(?P<n>{_SN})\s*(?P<u>tsps?|teaspoons?|tbsps?|tablespoons?|cups?)\b", re.IGNORECASE)
-_TSP_PER = {"tsp": Fraction(1), "tbsp": Fraction(3), "cup": Fraction(48)}
+_TSP_PER = {k: Fraction(v) for k, v in _UNITS_DATA["tsp_per_unit"].items()}
 
 
 def _scale_compound(n1: str, unit: str, rest: str, factor: float):
@@ -628,7 +648,7 @@ def _scale_leading(line: str, factor: float, warns: list) -> str:
     return f"{m.group('ws')}{new}{m.group('sp') or sep}{rest}"
 
 
-_UNI_FRAC = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅓": "1/3", "⅔": "2/3", "⅛": "1/8"}
+_UNI_FRAC = {str(k): str(v) for k, v in _UNITS_DATA["unicode_fractions"].items()}
 
 
 def _norm_fractions(text: str) -> str:
@@ -796,7 +816,11 @@ _LOCALE_BASE = BASE_DIR if "BASE_DIR" in globals() else Path(__file__).resolve()
 _LOCALE_NAME = TARGET_LOCALE if "TARGET_LOCALE" in globals() else "fr_FR"
 LOCALE = load_locale(_LOCALE_NAME, _LOCALE_BASE)
 
-_UNI_FRAC = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅓": "1/3", "⅔": "2/3", "⅛": "1/8"}
+_UNI_FRAC = (
+    dict(_UNITS_DATA["unicode_fractions"])
+    if "_UNITS_DATA" in globals()
+    else yaml.safe_load((_LOCALE_BASE / "locales" / "units.yaml").read_text(encoding="utf-8"))["unicode_fractions"]
+)
 _NUM = r"\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?"
 
 TOKEN_RE = re.compile(
