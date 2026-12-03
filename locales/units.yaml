@@ -1,0 +1,112 @@
+# Справочник данных единиц измерения (без изменения логики и версий кэша).
+# Используется rewr-transl.py и checks.py.
+
+unicode_fractions:
+  "½": "1/2"
+  "¼": "1/4"
+  "¾": "3/4"
+  "⅓": "1/3"
+  "⅔": "2/3"
+  "⅛": "1/8"
+
+# Таблицы приведения для checks.py (fidelity_check)
+checks_base_units:
+  tsp: ["v", 1]
+  tbsp: ["v", 3]
+  cup: ["v", 48]
+  cups: ["v", 48]
+  oz: ["w", 1]
+  lb: ["w", 16]
+  lbs: ["w", 16]
+  floz: ["v", 6]
+  "": ["n", 1]
+  stick: ["v", 24]
+  pint: ["v", 96]
+  quart: ["v", 192]
+
+checks_unit_aliases:
+  tsps: tsp
+  teaspoon: tsp
+  teaspoons: tsp
+  tbsps: tbsp
+  tablespoon: tbsp
+  tablespoons: tbsp
+  "c.": cup
+  ounce: oz
+  ounces: oz
+  pound: lb
+  pounds: lb
+  sticks: stick
+  pints: pint
+  pt: pint
+  quarts: quart
+  qt: quart
+
+# Коэффициенты для _scale_compound (в ч.л.)
+tsp_per_unit:
+  tsp: 1
+  tbsp: 3
+  cup: 48
+
+# Конфликт метрики и US-меры (_metric_us_conflict)
+metric_us_conflict:
+  vol_ml:
+    tsp: 4.929
+    tsps: 4.929
+    tbsp: 14.787
+    tbsps: 14.787
+    "fl oz": 29.574
+    cup: 236.588
+    cups: 236.588
+  weight_g:
+    oz: 28.3495
+    lb: 453.592
+    lbs: 453.592
+  threshold: 0.15
+
+# Сетки округления для масштабирования и _metric_to_us
+rounding_grids:
+  cup_grid: ["0", "1/4", "1/3", "1/2", "2/3", "3/4", "1"]
+  quarters: ["0", "1/4", "1/2", "3/4", "1"]
+  halves: ["0", "1/2", "1"]
+  tsp_opts:
+    - "1/8"
+    - "1/4"
+    - "1/2"
+    - "3/4"
+    - "1"
+    - "5/4"
+    - "3/2"
+    - "7/4"
+    - "2"
+    - "9/4"
+    - "5/2"
+    - "11/4"
+    - "3"
+    - "13/4"
+    - "7/2"
+    - "15/4"
+    - "4"
+    - "17/4"
+    - "9/2"
+    - "19/4"
+    - "5"
+    - "21/4"
+    - "11/2"
+    - "23/4"
+    - "6"
+  cup_tbsp: ["4", "16/3", "8", "32/3", "12", "16"]
+
+# Канонические названия единиц при рендеринге (_render)
+render_unit_names:
+  tsp: tsp
+  tbsp: tbsp
+  oz: oz
+  floz: fl oz
+  lb: lb
+
+# Эквиваленты дробного яйца (<1) в столовых ложках (_egg_to_tbsp)
+egg_to_tbsp:
+  yolk: 1
+  white: 2
+  whole: 3

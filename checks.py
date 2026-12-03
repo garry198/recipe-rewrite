@@ -1,6 +1,9 @@
 import re
 from collections import Counter
 from fractions import Fraction
+from pathlib import Path
+from typing import Any
+import yaml
 
 # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
 # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
@@ -15,16 +18,36 @@ _LEAD = re.compile(
     re.I,
 )
 
-_BASE = {
-    "tsp": ("v", 1), "tbsp": ("v", 3), "cup": ("v", 48), "cups": ("v", 48),
-    "oz": ("w", 1), "lb": ("w", 16), "lbs": ("w", 16), "floz": ("v", 6), "": ("n", 1),
-    "stick": ("v", 24), "pint": ("v", 96), "quart": ("v", 192),
+_UNITS_DATA_CACHE: dict[str, Any] | None = None
+
+
+def load_units_data(base_dir: Path | None = None) -> dict[str, Any]:
+    """Загружает справочник данных единиц измерения из locales/units.yaml."""
+    global _UNITS_DATA_CACHE
+    if _UNITS_DATA_CACHE is not None and base_dir is None:
+        return _UNITS_DATA_CACHE
+    root = base_dir if base_dir is not None else Path(__file__).resolve().parent
+    path = root / "locales" / "units.yaml"
+    if not path.is_file():
+        raise FileNotFoundError(f"Файл справочника единиц не найден: {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Некорректный формат YAML в {path}: ожидается словарь верхнего уровня.")
+    if base_dir is None:
+        _UNITS_DATA_CACHE = raw
+    return raw
+
+
+_UNITS_DATA = load_units_data()
+
+_BASE: dict[str, tuple[str, int]] = {
+    k: (str(v[0]), int(v[1])) for k, v in _UNITS_DATA["checks_base_units"].items()
 }
 
 
-_UNIT_ALIAS = {"tsps": "tsp", "teaspoon": "tsp", "teaspoons": "tsp", "tbsps": "tbsp", "tablespoon": "tbsp",
-               "tablespoons": "tbsp", "c.": "cup", "ounce": "oz", "ounces": "oz", "pound": "lb", "pounds": "lb",
-               "sticks": "stick", "pints": "pint", "pt": "pint", "quarts": "quart", "qt": "quart"}
+_UNIT_ALIAS: dict[str, str] = {
+    str(k): str(v) for k, v in _UNITS_DATA["checks_unit_aliases"].items()
+}
 
 
 _UNICODE_SPACES_RE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]")
@@ -69,7 +92,9 @@ def _lead_qty(line: str) -> str | None:
     return f"{kind}:" + "-".join(vals)
 
 
-_UF = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅓": "1/3", "⅔": "2/3", "⅛": "1/8"}
+_UF: dict[str, str] = {
+    str(k): str(v) for k, v in _UNITS_DATA["unicode_fractions"].items()
+}
 
 
 def _nf(text: str) -> str:

@@ -261,5 +261,55 @@ for _loc in ("de_DE", "fr_FR"):
     check(f"r20.2 liquids {_loc}: balsamic vinegar stays ml/cl",
           _tr_loc(_loc, "1/2 cup balsamic vinegar"), lambda x: x in ("120 ml balsamic vinegar", "12 cl balsamic vinegar"))
 
+# r22.1: идентичность таблиц из locales/units.yaml и неизменность версий и run_hash
+_EXP_UF = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅓": "1/3", "⅔": "2/3", "⅛": "1/8"}
+_EXP_BASE = {
+    "tsp": ("v", 1), "tbsp": ("v", 3), "cup": ("v", 48), "cups": ("v", 48),
+    "oz": ("w", 1), "lb": ("w", 16), "lbs": ("w", 16), "floz": ("v", 6), "": ("n", 1),
+    "stick": ("v", 24), "pint": ("v", 96), "quart": ("v", 192),
+}
+_EXP_ALIAS = {
+    "tsps": "tsp", "teaspoon": "tsp", "teaspoons": "tsp", "tbsps": "tbsp", "tablespoon": "tbsp",
+    "tablespoons": "tbsp", "c.": "cup", "ounce": "oz", "ounces": "oz", "pound": "lb", "pounds": "lb",
+    "sticks": "stick", "pints": "pint", "pt": "pint", "quarts": "quart", "qt": "quart",
+}
+_EXP_TSP_PER = {"tsp": Fraction(1), "tbsp": Fraction(3), "cup": Fraction(48)}
+_EXP_CUP_GRID = [Fraction(0), Fraction(1, 4), Fraction(1, 3), Fraction(1, 2), Fraction(2, 3), Fraction(3, 4), Fraction(1)]
+_EXP_QUARTERS = [Fraction(i, 4) for i in range(5)]
+_EXP_HALVES = [Fraction(0), Fraction(1, 2), Fraction(1)]
+_EXP_TSP_OPTS = [Fraction(1, 8), Fraction(1, 4), Fraction(1, 2), Fraction(3, 4)] + [Fraction(i, 4) for i in range(4, 25)]
+_EXP_CUP_TBSP = [Fraction(4), Fraction(16, 3), Fraction(8), Fraction(32, 3), Fraction(12), Fraction(16)]
+
+check("r22.1 checks._UF == _EXP_UF", C._UF, lambda d: d == _EXP_UF)
+check("r22.1 checks._BASE == _EXP_BASE", C._BASE, lambda d: d == _EXP_BASE)
+check("r22.1 checks._UNIT_ALIAS == _EXP_ALIAS", C._UNIT_ALIAS, lambda d: d == _EXP_ALIAS)
+check("r22.1 rewr._UNI_FRAC == _EXP_UF", ns["_UNI_FRAC"], lambda d: d == _EXP_UF)
+check("r22.1 rewr._TSP_PER == _EXP_TSP_PER", ns["_TSP_PER"], lambda d: d == _EXP_TSP_PER)
+check("r22.1 rewr._CUP_GRID", ns["_CUP_GRID"], lambda d: d == _EXP_CUP_GRID)
+check("r22.1 rewr._QUARTERS", ns["_QUARTERS"], lambda d: d == _EXP_QUARTERS)
+check("r22.1 rewr._HALVES", ns["_HALVES"], lambda d: d == _EXP_HALVES)
+check("r22.1 rewr._TSP_OPTS", ns["_TSP_OPTS"], lambda d: d == _EXP_TSP_OPTS)
+check("r22.1 rewr._CUP_TBSP", ns["_CUP_TBSP"], lambda d: d == _EXP_CUP_TBSP)
+check("r22.1 metric_us_conflict", ns["_UNITS_DATA"]["metric_us_conflict"], lambda d: (
+    d["vol_ml"] == {"tsp": 4.929, "tsps": 4.929, "tbsp": 14.787, "tbsps": 14.787,
+                    "fl oz": 29.574, "cup": 236.588, "cups": 236.588}
+    and d["weight_g"] == {"oz": 28.3495, "lb": 453.592, "lbs": 453.592}
+    and d["threshold"] == 0.15
+))
+check("r22.1 render_unit_names", ns["_UNITS_DATA"]["render_unit_names"],
+      lambda d: d == {"tsp": "tsp", "tbsp": "tbsp", "oz": "oz", "floz": "fl oz", "lb": "lb"})
+check("r22.1 egg_to_tbsp", ns["_UNITS_DATA"]["egg_to_tbsp"],
+      lambda d: d == {"yolk": 1, "white": 2, "whole": 3})
+
+_uv = re.search(r'^UNITS_VERSION\s*=\s*"([^"]+)"', src, re.M).group(1)
+_sv = re.search(r'^SCALE_VERSION\s*=\s*"([^"]+)"', src, re.M).group(1)
+check("r22.1 versions unchanged (u3/s23/c11)", (_uv, _sv, C.CHECKS_VERSION),
+      lambda v: v == ("u3", "s23", "c11"))
+_rh_ns = dict(ns, UNITS_VERSION=_uv, SCALE_VERSION=_sv, CHECKS_VERSION=C.CHECKS_VERSION)
+exec(src[src.index("def generate_run_hash"): src.index("def row_fingerprint")], _rh_ns)
+_got_rh = _rh_ns["generate_run_hash"]("prompt", "gemini-3.8-flash", 4)
+_exp_rh = hashlib.md5(b"prompt|gemini-3.8-flash|4|translate|fr_FR|low|u3|s23|c11").hexdigest()[:8]
+check("r22.1 run_hash unchanged", _got_rh, lambda h: h == _exp_rh)
+
 print("\nИТОГО:", "все тесты пройдены" if not fails else f"упало {len(fails)}: {fails}")
 sys.exit(1 if fails else 0)
