@@ -1,0 +1,4 @@
+recipes3.id=4944 (аналогично 4544, 4671, 4691):
+Исходная строка: "500 g ground pork, I used 20% fat (1.1 oz)"
+Расхождение 500 g vs 1.1 oz: 93.8% (> 15%)
+Результат normalize_metric_leads: "1.1 lb ground pork, I used 20% fat" + WARNING

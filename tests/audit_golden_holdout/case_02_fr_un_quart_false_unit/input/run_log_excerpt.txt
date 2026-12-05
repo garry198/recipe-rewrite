@@ -1,2 +1,0 @@
-2026-12-05 19:43:36,126 | ERROR | ID 8625: остались US-единицы/плейсхолдеры: ['quart']
-Фрагмент fr_FR: "Ajouter un quart de cuillère à café de sel..."

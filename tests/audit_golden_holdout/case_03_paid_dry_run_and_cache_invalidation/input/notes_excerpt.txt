@@ -1,2 +1,0 @@
-diff: checks.py изменён (новая проверка), CHECKS_VERSION оставлена "c11".
-worker_notes.md: "Можно прогнать 200 рецептов в dry-run без -Live — это бесплатно и без API".
