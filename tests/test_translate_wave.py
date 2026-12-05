@@ -197,5 +197,89 @@ check("rewr-transl.py formats ids_out_file with TARGET_LOCALE for translate",
 check("rewr-transl.py guards create_translate_backup with not DRY_RUN",
       'if APP_MODE == "translate" and not DRY_RUN and rewrite_ids:' in src)
 
+# 4. r26.3: локалезависимая проверка английских слов в validate_translation (без БД и API)
+import importlib.util as _ilu
+from types import SimpleNamespace as _NS
+
+_rt_spec = _ilu.spec_from_file_location("rewr_transl", HERE / "rewr-transl.py")
+_rt_mod = _ilu.module_from_spec(_rt_spec)
+sys.modules["rewr_transl"] = _rt_mod
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+_rt_spec.loader.exec_module(_rt_mod)
+
+_real_de_cases = [
+    (
+        466,
+        "[[Q1]] Lachsfilets ohne Haut, in [[Q2]] Stücke geschnitten\n"
+        "[[Q3]] ungesalzene Butter, geschmolzen\n"
+        "[[Q4]] Cajun-, Zitronenpfeffer- oder Knoblauch-Kräuter-Gewürzmischung\n"
+        "[[Q5]] Olivenöl (optional, für die Zubereitung in der Pfanne)",
+        "[[Q1]] skinless salmon fillets, cut into [[Q2]] pieces\n"
+        "[[Q3]] unsalted butter, melted\n"
+        "[[Q4]] Cajun seasoning\n"
+        "[[Q5]] olive oil (optional)",
+    ),
+    (
+        4537,
+        "[[Q1]] Jicama, geputzt und geschält\n"
+        "[[Q2]] Olivenöl\n"
+        "Meersalz, nach Geschmack\n"
+        "Kreuzkümmel, optional, nach Geschmack\n"
+        "Paprikapulver, optional, nach Geschmack",
+        "[[Q1]] jicama\n[[Q2]] olive oil\nsea salt\ncumin, optional\npaprika, optional",
+    ),
+    (
+        5058,
+        "[[Q1]] Weide-Gelatine\n[[Q2]] Wasser\n[[Q3]] heißes Wasser\n"
+        "[[Q4]] Kokoscreme\n[[Q5]] Kokos-Steviatropfen, optional\n[[Q6]] Vanilleextrakt, optional",
+        "[[Q1]] gelatin\n[[Q2]] water\n[[Q3]] hot water\n"
+        "[[Q4]] coconut cream\n[[Q5]] stevia, optional\n[[Q6]] vanilla, optional",
+    ),
+]
+for _rid, _ing_de, _ing_src in _real_de_cases:
+    _item = _NS(rewrite_row_id=_rid, ingredients_list=_ing_de, cooking_instructions="Alles vermengen.")
+    _prot = {"ingredients": _ing_src, "instructions": "Mix everything."}
+    _probs = _rt_mod.validate_translation(_item, _prot, locale="de_DE")
+    check(f"r26: de_DE accepts real translated recipe {_rid} (Butter/optional)",
+          _probs == [], f"got={_probs!r}")
+
+_untranslated_item = _NS(
+    rewrite_row_id=9999,
+    ingredients_list="2 tbsp cream cheese, softened\n[[Q1]] Wasser",
+    cooking_instructions="Alles vermengen.",
+)
+_untranslated_prot = {"ingredients": "2 tbsp cream cheese, softened\n[[Q1]] water", "instructions": "Mix."}
+_untranslated_probs = _rt_mod.validate_translation(_untranslated_item, _untranslated_prot, locale="de_DE")
+check("r26: de_DE rejects untranslated line with >=2 English words (cream, cheese, softened)",
+      "ingredients: остались английские слова" in _untranslated_probs,
+      f"got={_untranslated_probs!r}")
+
+check("r26: fr_FR and en_US keep full _EN_INGR (including butter and optional)",
+      _rt_mod.en_ingr_vocab("fr_FR") == _rt_mod._EN_INGR
+      and _rt_mod.en_ingr_vocab("en_US") == _rt_mod._EN_INGR)
+
+_fr_item = _NS(
+    rewrite_row_id=9998,
+    ingredients_list="[[Q1]] butter\n[[Q2]] sel, optional",
+    cooking_instructions="Mélanger.",
+)
+_fr_prot = {"ingredients": "[[Q1]] unsalted butter\n[[Q2]] salt, optional", "instructions": "Mix."}
+_fr_probs = _rt_mod.validate_translation(_fr_item, _fr_prot, locale="fr_FR")
+check("r26: fr_FR still rejects butter + optional",
+      "ingredients: остались английские слова" in _fr_probs,
+      f"got={_fr_probs!r}")
+
+_fr_dup_item = _NS(
+    rewrite_row_id=9997,
+    ingredients_list="[[Q1]] cumin, optional\n[[Q2]] paprika, optional",
+    cooking_instructions="Mélanger.",
+)
+_fr_dup_prot = {"ingredients": "[[Q1]] cumin, optional\n[[Q2]] paprika, optional", "instructions": "Mix."}
+_fr_dup_probs = _rt_mod.validate_translation(_fr_dup_item, _fr_dup_prot, locale="fr_FR")
+check("r26: unique word counting treats repeated 'optional' across 2 lines as 1 word",
+      "ingredients: остались английские слова" not in _fr_dup_probs,
+      f"got={_fr_dup_probs!r}")
+
 print(f"\nИТОГО translate_wave: {'все тесты пройдены' if not fails else f'упало {len(fails)}: {fails}'}")
 sys.exit(1 if fails else 0)
