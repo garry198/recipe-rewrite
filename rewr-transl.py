@@ -1031,10 +1031,19 @@ _EN_INSTR = {"the", "and", "with", "until", "add", "into", "for", "stir", "bake"
 _EN_INGR = {"fresh", "chopped", "softened", "ground", "whole", "dried", "melted", "unsweetened", "sliced", "diced",
             "minced", "grated", "shredded", "cream", "butter", "cheese", "milk", "flour", "salt", "pepper", "juice",
             "eggs", "egg", "powder", "sweetener", "optional"}
+# Слова из _EN_INGR, которые являются обычными словами целевого языка (данные r26.1).
+_LOCALE_EN_HOMOGRAPHS = {
+    "de_DE": {"butter", "optional"},
+}
+
+
+def en_ingr_vocab(locale: str | None = None) -> set[str]:
+    loc = locale or TARGET_LOCALE
+    return _EN_INGR - _LOCALE_EN_HOMOGRAPHS.get(loc, set())
 
 
 def _en_hits(text: str, vocab: set) -> int:
-    return sum(1 for w in re.findall(r"[a-zA-Z]+", text.lower()) if w in vocab)
+    return len({w for w in re.findall(r"[a-zA-Z]+", text.lower()) if w in vocab})
 
 
 _WORDNUM = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
@@ -1059,7 +1068,7 @@ def final_check(text: str) -> list[str]:
     return sorted({m.group(0) for m in _LEFTOVER_RE.finditer(text)})
 
 
-def validate_translation(item, prot: dict) -> list[str]:
+def validate_translation(item, prot: dict, locale: str | None = None) -> list[str]:
     problems = []
     for field, src, out in (("ingredients", prot["ingredients"], item.ingredients_list),
                             ("instructions", prot["instructions"], item.cooking_instructions)):
@@ -1068,7 +1077,7 @@ def validate_translation(item, prot: dict) -> list[str]:
     if item.ingredients_list.strip() == prot["ingredients"].strip():
         problems.append("ingredients: не переведены")
     n_lines = max(1, len(item.ingredients_list.splitlines()))
-    if _en_hits(item.ingredients_list, _EN_INGR) >= max(2, n_lines // 3):
+    if _en_hits(item.ingredients_list, en_ingr_vocab(locale)) >= max(2, n_lines // 3):
         problems.append("ingredients: остались английские слова")
     if _en_hits(item.cooking_instructions, _EN_INSTR) >= 3:
         problems.append("instructions: остались английские слова")
