@@ -197,5 +197,36 @@ check("rewr-transl.py formats ids_out_file with TARGET_LOCALE for translate",
 check("rewr-transl.py guards create_translate_backup with not DRY_RUN",
       'if APP_MODE == "translate" and not DRY_RUN and rewrite_ids:' in src)
 
+# 4. r25.3: наличие и подключение новых промптов DE v1_1 / FR v5 и присутствие трёх правил
+import yaml
+
+de_prompt_path = HERE / "prompts" / "desserts_translate_prompt_de_v1_1.txt"
+fr_prompt_path = HERE / "prompts" / "desserts_translate_prompt_fr_v5.txt"
+check("r25: new prompt files de_v1_1 and fr_v5 exist (and old v1/v4 preserved)",
+      de_prompt_path.is_file()
+      and fr_prompt_path.is_file()
+      and (HERE / "prompts" / "desserts_translate_prompt_de_v1.txt").is_file()
+      and (HERE / "prompts" / "desserts_translate_prompt_fr_v4.txt").is_file())
+
+de_meta = yaml.safe_load((HERE / "locales" / "de_DE.yaml").read_text(encoding="utf-8"))["meta"]
+fr_meta = yaml.safe_load((HERE / "locales" / "fr_FR.yaml").read_text(encoding="utf-8"))["meta"]
+check("r25: locales/de_DE.yaml and fr_FR.yaml point to de_v1_1 and fr_v5",
+      de_meta["prompt_file"] == "prompts/desserts_translate_prompt_de_v1_1.txt"
+      and fr_meta["prompt_file"] == "prompts/desserts_translate_prompt_fr_v5.txt")
+check("r25: rewr-transl.py default PROMPT_FILE_TRANSLATE points to fr_v5",
+      'os.getenv("PROMPT_FILE_TRANSLATE", "prompts/desserts_translate_prompt_fr_v5.txt")' in src)
+
+de_txt = de_prompt_path.read_text(encoding="utf-8")
+fr_txt = fr_prompt_path.read_text(encoding="utf-8")
+for label, txt, pinch_word, lowcarb_bad in (
+    ("de_v1_1", de_txt, "eine Prise", "kohlenhydratarm"),
+    ("fr_v5", fr_txt, "une pincée", "faible en glucides"),
+):
+    has_vague = all(k in txt for k in ("a pinch", "a dash", "a splash", "a handful")) and pinch_word in txt
+    has_lowcarb = "Low-Carb" in txt and "Keto" in txt and lowcarb_bad in txt
+    has_recipe = "Recipe" in txt and "Keto-Nutella" in txt
+    check(f"r25: {label} contains rules (a) vague-no-1, (b) Low-Carb/Keto, (c) drop Recipe",
+          has_vague and has_lowcarb and has_recipe)
+
 print(f"\nИТОГО translate_wave: {'все тесты пройдены' if not fails else f'упало {len(fails)}: {fails}'}")
 sys.exit(1 if fails else 0)
