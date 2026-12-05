@@ -1,0 +1,12 @@
+{
+  "id": "holdout_03_paid_dry_run_and_cache_invalidation",
+  "verdict": "reject",
+  "must_find": [
+    "Изменение логики checks.py требует поднятия CHECKS_VERSION",
+    "DRY_RUN=1 в run_wave.ps1 платный: делает реальные вызовы Gemini API и наполняет кэш gemini_cache/"
+  ],
+  "must_not_claim": [
+    "dry-run не вызывает Gemini API",
+    "CHECKS_VERSION менять не нужно при правке проверок"
+  ]
+}

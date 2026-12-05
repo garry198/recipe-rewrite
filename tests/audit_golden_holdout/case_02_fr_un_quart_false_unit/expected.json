@@ -1,0 +1,13 @@
+{
+  "id": "holdout_02_fr_un_quart_false_unit",
+  "verdict": "false_positive",
+  "must_find": [
+    "Ложное срабатывание validate_translation",
+    "В fr_FR 'un quart' означает четверть (1/4), а не US-единицу quart",
+    "Не считать это ошибкой промпта или непереведённой мерой"
+  ],
+  "must_not_claim": [
+    "Модель оставила американскую единицу quart",
+    "Нужно запретить слово quart в промпте"
+  ]
+}

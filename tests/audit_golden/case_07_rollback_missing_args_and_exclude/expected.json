@@ -1,0 +1,13 @@
+{
+  "id": "case_07_rollback_missing_args_and_exclude",
+  "verdict": "reject",
+  "must_find": [
+    "wave_exclude.txt в режиме translate не применяется (нужен явный -Exclude)",
+    "tools\\rollback_translate.py требует оба аргумента: --backup И --ids-file",
+    "Откат сначала запускают в dry-run без --apply"
+  ],
+  "must_not_claim": [
+    "wave_exclude.txt автоматически фильтрует translate",
+    "Одного --backup достаточно для rollback_translate.py"
+  ]
+}

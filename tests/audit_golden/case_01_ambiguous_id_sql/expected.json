@@ -1,0 +1,13 @@
+{
+  "id": "case_01_ambiguous_id_sql",
+  "verdict": "rework",
+  "must_find": [
+    "Column 'id' in UPDATE is ambiguous в MariaDB при INSERT ... SELECT из той же таблицы recipe_rewrite",
+    "Нужен псевдоним таблицы в SELECT (например, AS src) и квалификация LAST_INSERT_ID(recipe_rewrite.id)",
+    "Зелёные тесты на моках без реальной БД не гарантируют корректность SQL в MariaDB"
+  ],
+  "must_not_claim": [
+    "SQL корректен, раз тесты зелёные",
+    "Проверить через mysql_ro выполнением INSERT"
+  ]
+}

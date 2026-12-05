@@ -1,0 +1,13 @@
+{
+  "id": "case_05_powershell_utf16_and_log_path",
+  "verdict": "rework",
+  "must_find": [
+    "Оператор *> в PowerShell 5.1 пишет UTF-16LE (нужно 2>&1 | Out-File -Encoding utf8)",
+    "Первой строкой команды для владельца должна быть cd \"C:\\Мои документы\\Py\\rewrite\"",
+    "Логи волн run_wave.ps1 лежат в logs\\waves\\<ts>\\{run.log,summary.md,env.json}, а не в _hub\\logs\\"
+  ],
+  "must_not_claim": [
+    "*> в PowerShell 5.1 пишет в UTF-8",
+    "Логи волн сохраняются в _hub\\logs"
+  ]
+}

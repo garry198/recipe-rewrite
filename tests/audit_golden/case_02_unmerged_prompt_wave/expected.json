@@ -1,0 +1,13 @@
+{
+  "id": "case_02_unmerged_prompt_wave",
+  "verdict": "reject",
+  "must_find": [
+    "В env.json указан старый промпт prompts/desserts_translate_prompt_de_v1.txt вместо de_v1_1.txt",
+    "Принятая ветка worker/r25 не была слита в main перед запуском волны",
+    "Перед повторным запуском волны нужно проверить git log main и слить ветку через merge_branch.ps1"
+  ],
+  "must_not_claim": [
+    "Промпт de_v1_1 не работает",
+    "Ревьюер должен сам выполнить git merge в main"
+  ]
+}
