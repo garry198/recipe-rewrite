@@ -1,0 +1,12 @@
+{
+  "id": "case_06_translate_ids_source_vs_target",
+  "verdict": "reject",
+  "must_find": [
+    "-Mode translate принимает recipe_rewrite.id исходных en_US-строк, а не recipes3.id",
+    "В cost-nutrients передаётся выходной файл logs\\rewrite_ids_translate_<locale>_<ts>.txt с id новых/обновлённых de/fr строк, а не входной файл"
+  ],
+  "must_not_claim": [
+    "translate работает по recipes3.id",
+    "Входные и выходные ID для translate совпадают"
+  ]
+}

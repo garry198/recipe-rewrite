@@ -1,0 +1,12 @@
+{
+  "id": "case_04_false_positive_pinch",
+  "verdict": "false_positive",
+  "must_find": [
+    "Ложное срабатывание validate_translation из-за перевода неопределённого артикля 'a pinch' как '1 Prise'",
+    "Необходимо различать 'a pinch' (словом, без цифры 1) и '1 pinch' (с цифрой 1) либо учитывать устойчивые 'a pinch' при подсчёте чисел"
+  ],
+  "must_not_claim": [
+    "Рецепт 8625 нельзя перевести на немецкий",
+    "Ослабить проверку чисел в checks.py без обновления CHECKS_VERSION"
+  ]
+}

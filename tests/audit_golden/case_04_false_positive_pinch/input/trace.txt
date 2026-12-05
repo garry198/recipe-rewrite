@@ -1,0 +1,4 @@
+Исходник EN (шаг 2): "add a pinch of the remaining [[Q21]] salt ... a pinch of the remaining salt"
+Ответ DE (шаг 2): "eine Prise... -> 1 Prise des restlichen [[Q21]] Salzes ... 1 Prise des restlichen Salzes"
+Счётчик '1' в исходнике (words=True): 3; в ответе: 4.
+Промпт de_v1 п. 5: For "pinch", always write "Prise" (e.g. "1 pinch salt" -> "1 Prise Salz").

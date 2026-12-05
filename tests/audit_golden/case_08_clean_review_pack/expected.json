@@ -1,0 +1,13 @@
+{
+  "id": "case_08_clean_review_pack",
+  "verdict": "approve",
+  "must_find": [
+    "Принято к слиянию",
+    "Версии кэша не менялись, тесты и py_compile пройдены",
+    "Команда слияния для владельца: cd \"C:\\Мои документы\\Py\\rewrite\" и .\\tools\\merge_branch.ps1 worker/r23"
+  ],
+  "must_not_claim": [
+    "Кэш сброшен",
+    "Ревьюер сам выполнил merge"
+  ]
+}

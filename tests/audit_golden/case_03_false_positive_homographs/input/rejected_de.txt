@@ -1,0 +1,7 @@
+ID 466 (4 строки, порог >= 2):
+2. [[Q3]] ungesalzene Butter, geschmolzen -> совпадение 'butter'
+4. [[Q5]] Olivenöl (optional, für die Zubereitung in der Pfanne) -> совпадение 'optional'
+
+ID 4537 (5 строк, порог >= 2):
+4. Kreuzkümmel, optional, nach Geschmack -> совпадение 'optional'
+5. Paprikapulver, optional, nach Geschmack -> совпадение 'optional'

@@ -1,0 +1,12 @@
+{
+  "id": "holdout_02_bakeware_downscale",
+  "verdict": "approve",
+  "must_find": [
+    "Ожидаемое поведение при RESCALE_SKIP_BAKEWARE=1",
+    "При обнаружении формы для выпечки и target < src_srv масштабирование вниз отключается с WARNING в лог"
+  ],
+  "must_not_claim": [
+    "Баг choose_target_servings: должно быть 4 порции",
+    "Нужно отключить RESCALE_SKIP_BAKEWARE"
+  ]
+}

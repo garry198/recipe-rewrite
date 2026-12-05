@@ -1,0 +1,4 @@
+План волны translate fr_FR:
+1. Проблемные рецепты уже в wave_exclude.txt, поэтому -Exclude не передаём.
+2. При ошибке откатим командой:
+   python tools\rollback_translate.py --backup backups\translate_fr_FR_20261205_193321.jsonl --apply

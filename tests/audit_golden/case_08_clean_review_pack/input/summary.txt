@@ -1,0 +1,6 @@
+Ветка: worker/r23 от main
+Коммиты: r23.1-r23.5 (документация CLAUDE.md, GEMINI.md, skills/review_pack/SKILL.md, docs/STATE.md)
+Версии кэша: UNITS=u3, SCALE=s23, CHECKS=c11 (без изменений)
+tests.txt: 16/16 наборов test_suites.ps1 OK
+compile.txt: exit code 0 (пустой вывод ошибок)
+diff.patch: только указанные md-файлы, секретов нет.

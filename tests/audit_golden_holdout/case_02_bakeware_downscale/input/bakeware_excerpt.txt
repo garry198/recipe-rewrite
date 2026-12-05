@@ -1,0 +1,5 @@
+Рецепты с упоминанием формы (loaf pan, springform, 9x13):
+- ID 5036: src_srv=10 -> итоговый serves=10 (WARNING: bakeware, downscale skipped)
+- ID 5038: src_srv=12 -> итоговый serves=12 (WARNING: bakeware, downscale skipped)
+- ID 9484: src_srv=16 -> итоговый serves=16 (WARNING: bakeware, downscale skipped)
+Настройка: RESCALE_SKIP_BAKEWARE=1
