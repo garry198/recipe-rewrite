@@ -173,7 +173,7 @@ TARGET_MARKET = os.getenv("TARGET_MARKET", "fr")
 TARGET_CURRENCY = os.getenv("TARGET_CURRENCY", "EUR")
 
 if APP_MODE == "translate":
-    SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE_TRANSLATE", "prompts/desserts_translate_prompt_fr_v4.txt")
+    SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE_TRANSLATE", "prompts/desserts_translate_prompt_fr_v5.txt")
 else:
     SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE", "prompts/desserts_rewrite_prompt_v3_6.txt")
 
