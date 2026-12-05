@@ -202,7 +202,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # 12. r19.2: режим translate в wave_helper.py (параметры, локали fr_FR/de_DE, статус draft по умолчанию, отказ без -Locale, исключения)
     env_tr_fr = wh.build_wave_env(ids=[10, 20, 30], exclude_ids=[20], mode="translate", locale="fr_FR")
-    check("translate fr_FR env defaults: DRY_RUN=1, status=draft, market=fr, prompt=fr_v4, excludes applied",
+    check("translate fr_FR env defaults: DRY_RUN=1, status=draft, market=fr, prompt=fr_v5, excludes applied",
           env_tr_fr["APP_MODE"] == "translate"
           and env_tr_fr["DRY_RUN"] == "1"
           and env_tr_fr["TARGET_LOCALE"] == "fr_FR"
@@ -211,7 +211,7 @@ with tempfile.TemporaryDirectory() as tmp:
           and env_tr_fr["TARGET_CURRENCY"] == "EUR"
           and env_tr_fr["TRANSLATE_STATUS"] == "draft"
           and env_tr_fr["TRANSLATE_IDS"] == "10,30"
-          and "fr_v4" in env_tr_fr["PROMPT_FILE_TRANSLATE"])
+          and "fr_v5" in env_tr_fr["PROMPT_FILE_TRANSLATE"])
 
     env_tr_de = wh.build_wave_env(ids=[100], mode="translate", locale="de_DE", status="active", live=True)
     check("translate de_DE live + active env",
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory() as tmp:
           and env_tr_de["TARGET_LANG"] == "de"
           and env_tr_de["TARGET_MARKET"] == "de"
           and env_tr_de["TRANSLATE_STATUS"] == "active"
-          and "de_v1" in env_tr_de["PROMPT_FILE_TRANSLATE"])
+          and "de_v1_1" in env_tr_de["PROMPT_FILE_TRANSLATE"])
 
     # Отказ без -Locale в CLI wave_helper.py prepare --mode translate
     proc_no_loc = subprocess.run(

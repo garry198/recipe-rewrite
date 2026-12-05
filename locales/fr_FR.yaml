@@ -4,7 +4,7 @@ meta:
   market: fr
   currency: EUR
   usd_rate: 0.92
-  prompt_file: prompts/desserts_translate_prompt_fr_v4.txt
+  prompt_file: prompts/desserts_translate_prompt_fr_v5.txt
 
 number_format:
   decimal_sep: ","
