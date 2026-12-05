@@ -1,9 +1,12 @@
 """Тесты бэкапа, отката и SQL-контракта режима translate (r19.2, без БД и API).
 Запуск: python tests/test_translate_wave.py
 """
+import hashlib
 import json
+import re
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -70,11 +73,70 @@ ns: dict[str, Any] = {
     "mariadb": type("M", (), {"Connection": Any, "Error": Exception}),
 }
 exec(src[src.index("def _json_default"): src.index("def write_force_report")], ns)
-exec(src[src.index("def build_translate_insert_sql"): src.index("def save_rewritten_recipe")], ns)
+exec(src[src.index("def build_translate_insert_sql"): src.index("def target_servings_for")], ns)
 
 tr_sql = ns["build_translate_insert_sql"]()
-check("build_translate_insert_sql includes status in INSERT and ON DUPLICATE KEY UPDATE",
-      "status" in tr_sql and "status = VALUES(status)" in tr_sql and "id = LAST_INSERT_ID(id)" in tr_sql)
+update_part = tr_sql.split("ON DUPLICATE KEY UPDATE", 1)[1] if "ON DUPLICATE KEY UPDATE" in tr_sql else ""
+rhs_tokens = [line.split("=", 1)[1] for line in update_part.splitlines() if "=" in line]
+has_unqualified_id_rhs = any(re.search(r"(?<!\.)\bid\b", rhs) for rhs in rhs_tokens)
+check("build_translate_insert_sql includes status and qualified recipe_rewrite.id in ON DUPLICATE KEY UPDATE",
+      "status" in tr_sql
+      and "status = VALUES(status)" in tr_sql
+      and "id = LAST_INSERT_ID(recipe_rewrite.id)" in update_part
+      and not has_unqualified_id_rhs)
+
+# 1b. Порядок плейсхолдеров в build_translate_insert_sql совпадает с кортежем параметров в save_rewritten_recipe
+@dataclass
+class _StubRecipe:
+    dish_name: str
+    ingredients_list: str
+    cooking_instructions: str
+    servings: int = 4
+
+
+ns.update({
+    "hashlib": hashlib,
+    "RewrittenRecipe": _StubRecipe,
+    "APP_MODE": "translate",
+    "TARGET_MARKET": "de",
+    "TARGET_LOCALE": "de_DE",
+    "TRANSLATE_STATUS": "draft",
+    "TARGET_CURRENCY": "EUR",
+})
+conn_save = FakeConnection()
+stub_data = _StubRecipe(
+    dish_name="Gerösteter Blumenkohl",
+    ingredients_list="500 g Blumenkohl",
+    cooking_instructions="Backen.",
+)
+ns["save_rewritten_recipe"](conn_save, 777, stub_data, "gemini-test")
+saved_sql, saved_params = conn_save.cursor_obj.executed[0]
+insert_cols_m = re.search(r"INSERT INTO recipe_rewrite\s*\((.*?)\)\s*SELECT\s+(.*?)\s+FROM\s+recipe_rewrite\s+AS\s+src\s+WHERE\s+src\.id\s*=\s*\?", saved_sql, re.S)
+check("build_translate_insert_sql aliases source table as src and qualifies WHERE src.id = ?",
+      insert_cols_m is not None)
+if insert_cols_m:
+    insert_cols = [c.strip() for c in insert_cols_m.group(1).split(",")]
+    select_exprs = [e.strip() for e in insert_cols_m.group(2).split(",")]
+    # NOW() has no commas, so split by comma gives exact 1-to-1 column/expr correspondence
+    param_cols = [col for col, expr in zip(insert_cols, select_exprs) if expr == "?"] + ["WHERE src.id"]
+    expected_hash = hashlib.sha256(stub_data.cooking_instructions.encode("utf-8")).hexdigest()
+    expected_param_order = [
+        ("market", "de"),
+        ("locale", "de_DE"),
+        ("status", "draft"),
+        ("dish_name_variant", "Gerösteter Blumenkohl"),
+        ("ingredients_list_variant", "500 g Blumenkohl"),
+        ("cooking_instructions_variant", "Backen."),
+        ("instructions_hash", expected_hash),
+        ("currency", "EUR"),
+        ("ai_model", "gemini-test"),
+        ("WHERE src.id", 777),
+    ]
+    check("build_translate_insert_sql placeholder order matches save_rewritten_recipe params",
+          len(insert_cols) == len(select_exprs)
+          and saved_sql.count("?") == len(saved_params)
+          and list(zip(param_cols, saved_params)) == expected_param_order,
+          f"got {list(zip(param_cols, saved_params))}")
 
 # 2. create_translate_backup создаёт backups/translate_<locale>_<ts>.jsonl и rollback_translate восстанавливает/удаляет
 with tempfile.TemporaryDirectory() as tmp:

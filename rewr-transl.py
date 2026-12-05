@@ -1862,15 +1862,15 @@ def build_translate_insert_sql() -> str:
             ai_model, created_at, updated_at
         )
         SELECT
-            recipe_id, ?, ?, variant_type, ?, ?, ?, ?, ?,
-            serves, serves, 1, prep_time_minutes, cook_time_minutes, ?,
-            calories_per_person, proteins_per_person, fats_per_person,
-            carbohydrates_per_person, netcarbs_per_person,
+            src.recipe_id, ?, ?, src.variant_type, ?, ?, ?, ?, ?,
+            src.serves, src.serves, 1, src.prep_time_minutes, src.cook_time_minutes, ?,
+            src.calories_per_person, src.proteins_per_person, src.fats_per_person,
+            src.carbohydrates_per_person, src.netcarbs_per_person,
             ?, NOW(), NOW()
-        FROM recipe_rewrite
-        WHERE id = ?
+        FROM recipe_rewrite AS src
+        WHERE src.id = ?
         ON DUPLICATE KEY UPDATE
-            id = LAST_INSERT_ID(id),
+            id = LAST_INSERT_ID(recipe_rewrite.id),
             status = VALUES(status),
             dish_name_variant = VALUES(dish_name_variant),
             ingredients_list_variant = VALUES(ingredients_list_variant),

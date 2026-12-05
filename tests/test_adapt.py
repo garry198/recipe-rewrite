@@ -140,7 +140,7 @@ check(
 tr_sql = build_translate_insert_sql()
 check(
     "translate INSERT/UPDATE has LAST_INSERT_ID, needs_reprice and dish_cost_serves, no dish_cost_local",
-    "id = LAST_INSERT_ID(id)" in tr_sql
+    "id = LAST_INSERT_ID(recipe_rewrite.id)" in tr_sql
     and "needs_reprice" in tr_sql and "dish_cost_serves" in tr_sql
     and "needs_reprice = 1" in tr_sql and "dish_cost_serves = VALUES(dish_cost_serves)" in tr_sql
     and "dish_cost_local" not in tr_sql,
