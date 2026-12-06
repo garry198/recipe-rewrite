@@ -1,5 +1,0 @@
-tools/brand_cleanup.py --apply:
-1. Создаёт компактный бэкап logs\backup_brand_<ts>.csv (id, ingredients_list_variant, cooking_instructions_variant, needs_reprice).
-2. При потере числа (кроме Sukrin:1 и удаляемых amzn.to-ссылок) или пустой строке пропускает запись и пишет WARNING.
-3. Обновляет только ingredients_list_variant, cooking_instructions_variant, needs_reprice=1 (КБЖУ, dish_cost_local, status, serves не трогает).
-4. Пишет logs\rewrite_ids_brand_<ts>.txt до commit().
