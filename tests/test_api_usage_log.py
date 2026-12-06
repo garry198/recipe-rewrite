@@ -65,6 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
         w.writerow(["2026-11-20T10:00:00", "gemini-3.8-flash", 1000, 0, 200, 50, 0, 1250, 250, "0.001688", 0.75, 3.75, 1])
 
     tracker = ns["SessionCostTracker"]()
+    tracker.hub_ledger_path = tmp_path / "hub_usage.jsonl"
     check("SessionCostTracker default account_label is 'main'", tracker.account_label == "main")
     tracker.set_run_context("", ns["api_key_fingerprint"](fake_key), "abcd1234", "adapt", False, "20261124_164000")
     check("set_run_context empty label falls back to 'main'", tracker.account_label == "main")
