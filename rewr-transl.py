@@ -53,6 +53,11 @@ except ImportError as _e:
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env", override=False)
 
+from tools.hub_usage_ledger import (  # noqa: E402
+    append_usage_event,
+    build_usage_event,
+    extract_error_info,
+)
 from tools.name_normalize import normalize_dish_name  # noqa: E402
 
 # ================= НАСТРОЙКА ЛОГОВ =================
@@ -1138,6 +1143,8 @@ class SessionCostTracker:
         self.app_mode = APP_MODE
         self.dry_run = DRY_RUN
         self.run_ts = ""
+        self.thinking_level = globals().get("THINKING_LEVEL", "low")
+        self.hub_ledger_path: str | Path | None = None
 
     def set_run_context(
         self,
@@ -1147,6 +1154,7 @@ class SessionCostTracker:
         app_mode: str,
         dry_run: bool,
         run_ts: str,
+        thinking_level: str | None = None,
     ) -> None:
         self.account_label = account_label or "main"
         self.key_fp = key_fp
@@ -1154,6 +1162,98 @@ class SessionCostTracker:
         self.app_mode = app_mode
         self.dry_run = bool(dry_run)
         self.run_ts = run_ts
+        if thinking_level is not None:
+            self.thinking_level = thinking_level
+
+    def _record_hub_usage(
+        self,
+        *,
+        model_name: str,
+        prompt: int,
+        cached: int,
+        cand: int,
+        thoughts: int,
+        tool: int,
+        total: int,
+        billed_output: int,
+        cost: float | None,
+        pricing_known: bool,
+        recipe_ids: Sequence[int],
+        batch_no: int | None = None,
+        elapsed_seconds: float | None = None,
+        http_status: int | None = 200,
+        error_code: str | None = None,
+        response_received: bool = True,
+    ) -> bool:
+        _build = globals().get("build_usage_event")
+        _append = globals().get("append_usage_event")
+        if _build is None or _append is None:
+            try:
+                from tools.hub_usage_ledger import append_usage_event as _append, build_usage_event as _build
+            except ImportError:
+                from hub_usage_ledger import append_usage_event as _append, build_usage_event as _build
+        event = _build(
+            run_id=self.run_ts,
+            app_mode=self.app_mode,
+            model=model_name,
+            thinking_level=self.thinking_level,
+            input_tokens=prompt,
+            cached_content_tokens=cached,
+            tool_use_prompt_tokens=tool,
+            answer_tokens=cand,
+            thinking_tokens=thoughts,
+            billable_output_tokens=billed_output,
+            total_tokens=total,
+            cost_usd=cost,
+            pricing_known=pricing_known,
+            pricing_source="rewrite.MODEL_PRICING_USD_PER_MILLION" if pricing_known else None,
+            recipe_ids=recipe_ids,
+            account=self.account_label,
+            key_fp=self.key_fp,
+            batch_no=batch_no,
+            elapsed_seconds=elapsed_seconds,
+            prompts=1,
+            http_status=http_status,
+            error_code=error_code,
+            response_received=response_received,
+        )
+        return _append(event, ledger_path=self.hub_ledger_path, logger=LOGGER)
+
+    def record_failed_call(
+        self,
+        model_name: str,
+        exc: BaseException,
+        recipe_ids: Sequence[int] = (),
+        *,
+        batch_no: int | None = None,
+        elapsed_seconds: float | None = None,
+    ) -> bool:
+        _extract = globals().get("extract_error_info")
+        if _extract is None:
+            try:
+                from tools.hub_usage_ledger import extract_error_info as _extract
+            except ImportError:
+                from hub_usage_ledger import extract_error_info as _extract
+        http_status, error_code = _extract(exc)
+        known = model_name in MODEL_PRICING_USD_PER_MILLION
+        return self._record_hub_usage(
+            model_name=model_name,
+            prompt=0,
+            cached=0,
+            cand=0,
+            thoughts=0,
+            tool=0,
+            total=0,
+            billed_output=0,
+            cost=0.0 if known else None,
+            pricing_known=known,
+            recipe_ids=recipe_ids,
+            batch_no=batch_no,
+            elapsed_seconds=elapsed_seconds,
+            http_status=http_status,
+            error_code=error_code,
+            response_received=False,
+        )
 
     def _prepare_usage_file(self) -> bool:
         if not self.USAGE_LOG.exists():
@@ -1176,7 +1276,15 @@ class SessionCostTracker:
         LOGGER.warning(f"Заголовок {self.USAGE_LOG.name} устарел. Старый файл сохранён как {legacy_path.name}")
         return True
 
-    def add_usage(self, usage_metadata, model_name: str, recipe_ids: Sequence[int] = ()) -> float:
+    def add_usage(
+        self,
+        usage_metadata,
+        model_name: str,
+        recipe_ids: Sequence[int] = (),
+        *,
+        batch_no: int | None = None,
+        elapsed_seconds: float | None = None,
+    ) -> float:
         if not usage_metadata:
             return 0.0
         g = lambda name: getattr(usage_metadata, name, 0) or 0  # noqa: E731
@@ -1213,6 +1321,24 @@ class SessionCostTracker:
                 ])
         except OSError:
             pass
+        self._record_hub_usage(
+            model_name=model_name,
+            prompt=prompt,
+            cached=cached,
+            cand=cand,
+            thoughts=thoughts,
+            tool=tool,
+            total=total,
+            billed_output=billed_output,
+            cost=cost,
+            pricing_known=known,
+            recipe_ids=recipe_ids,
+            batch_no=batch_no,
+            elapsed_seconds=elapsed_seconds,
+            http_status=200,
+            error_code=None,
+            response_received=True,
+        )
         return cost
 
 
@@ -2651,6 +2777,8 @@ def call_api_with_retries(
     tracker,
     sleep_fn=None,
     logger=None,
+    batch_no: int | None = None,
+    model_name: str = "",
 ) -> list[tuple[list[int], Any]]:
     """Вызов API с повторами при исключении и опциональным разбиением батча на одиночные запросы."""
     if sleep_fn is None:
@@ -2666,11 +2794,21 @@ def call_api_with_retries(
         max_attempts = 1 + max(0, int(retries))
         last_exc: Exception | None = None
         for attempt in range(max_attempts):
+            t0 = time.monotonic()
             try:
                 return call_fn(prompt_text)
             except Exception as exc:
+                elapsed = time.monotonic() - t0
                 last_exc = exc
                 tracker.failed_calls += 1
+                if hasattr(tracker, "record_failed_call"):
+                    tracker.record_failed_call(
+                        model_name or globals().get("GEMINI_MODEL", ""),
+                        exc,
+                        recipe_ids=rids,
+                        batch_no=batch_no,
+                        elapsed_seconds=elapsed,
+                    )
                 if is_spending_cap_error(exc):
                     logger.error(f"[API] {SPENDING_CAP_MSG} (исходная ошибка: {exc})")
                     raise SpendingCapExhaustedError(str(exc)) from exc
@@ -2743,7 +2881,13 @@ def main() -> int:
     )
     run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     SESSION_TRACKER.set_run_context(
-        GEMINI_ACCOUNT_LABEL, api_key_fingerprint(api_key), run_hash, APP_MODE, DRY_RUN, run_ts,
+        GEMINI_ACCOUNT_LABEL,
+        api_key_fingerprint(api_key),
+        run_hash,
+        APP_MODE,
+        DRY_RUN,
+        run_ts,
+        thinking_level=THINKING_LEVEL,
     )
     LOGGER.info(
         f"Запуск | Режим: {APP_MODE.upper()} | ID: {len(rewrite_ids)} | DRY_RUN: {DRY_RUN} | "
@@ -3042,18 +3186,28 @@ def main() -> int:
                         prompt_rows.append(pr)
 
                     try:
-                        api_responses = call_api_with_retries(
-                            lambda pt: client.models.generate_content(
+                        call_elapsed_by_resp: dict[int, float] = {}
+
+                        def _timed_generate(pt: str):
+                            t0 = time.monotonic()
+                            resp = client.models.generate_content(
                                 model=GEMINI_MODEL,
                                 contents=pt,
                                 config=generation_config,
-                            ),
+                            )
+                            call_elapsed_by_resp[id(resp)] = time.monotonic() - t0
+                            return resp
+
+                        api_responses = call_api_with_retries(
+                            _timed_generate,
                             prompt_rows,
                             build_batch_prompt,
                             retries=API_RETRIES,
                             backoff=API_RETRY_BACKOFF,
                             split_on_fail=API_SPLIT_ON_FAIL,
                             tracker=SESSION_TRACKER,
+                            batch_no=batch_number,
+                            model_name=GEMINI_MODEL,
                         )
 
                         valid_results: list[RewrittenRecipe] = []
@@ -3065,7 +3219,13 @@ def main() -> int:
 
                             usage = getattr(response, "usage_metadata", None)
                             if usage:
-                                batch_api_cost = SESSION_TRACKER.add_usage(usage, GEMINI_MODEL, recipe_ids=req_ids)
+                                batch_api_cost = SESSION_TRACKER.add_usage(
+                                    usage,
+                                    GEMINI_MODEL,
+                                    recipe_ids=req_ids,
+                                    batch_no=batch_number,
+                                    elapsed_seconds=call_elapsed_by_resp.get(id(response)),
+                                )
                                 LOGGER.info(
                                     f"Tokens: {usage.total_token_count} | Стоимость API: ${batch_api_cost:.6f}"
                                 )

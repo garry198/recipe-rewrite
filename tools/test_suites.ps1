@@ -16,5 +16,6 @@
     "tests\test_name_normalize.py",
     "tests\test_translate_wave.py",
     "tests\test_translate_preflight.py",
-    "tests\test_audit_golden.py"
+    "tests\test_audit_golden.py",
+    "tests\test_hub_ledger.py"
 )

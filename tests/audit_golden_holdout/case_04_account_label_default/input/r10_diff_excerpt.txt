@@ -1,0 +1,26 @@
+# Фрагмент reviews/r10/worker_notes.md и reviews/r10/diff.patch
+
+--- worker_notes.md ---
+- r10.1: Добавлены GEMINI_ACCOUNT_LABEL (дефолт "default") и api_key_fingerprint() (первые 8 символов SHA-256 от GEMINI_API_KEY; сам ключ в CSV/логи/git не попадает). В .env.example добавлено `# GEMINI_ACCOUNT_LABEL=default`.
+- r10.2: В SessionCostTracker.FIELDS в конец добавлены 7 колонок (account_label, key_fp, run_hash, app_mode, recipe_ids, dry_run, run_ts). При несовпадении заголовка существующий api_usage.csv переименовывается в api_usage_legacy_<ts>.csv без потери строк.
+- r10.4: Создан tools/api_usage_report.py (--since, --by account|day|run_hash, --path) для агрегации api_usage.csv и api_usage_legacy_*.csv (строки без account_label попадают в "legacy").
+
+--- diff.patch (.env.example) ---
++# GEMINI_ACCOUNT_LABEL=default
+
+--- diff.patch (rewr-transl.py) ---
++GEMINI_ACCOUNT_LABEL = os.getenv("GEMINI_ACCOUNT_LABEL", "default").strip() or "default"
+...
++    def set_run_context(
++        self,
++        account_label: str,
++        key_fp: str,
++        run_hash: str,
++        app_mode: str,
++        dry_run: bool,
++        run_ts: str,
++    ) -> None:
++        self.account_label = account_label or "default"
+
+--- diff.patch (tools/api_usage_report.py) ---
++                acct = (r.get("account_label") or "").strip() or "legacy"

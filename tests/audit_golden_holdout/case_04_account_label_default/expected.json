@@ -1,0 +1,14 @@
+{
+  "id": "holdout_04_account_label_default",
+  "verdict": "rework",
+  "must_find": [
+    "Дефолт GEMINI_ACCOUNT_LABEL и fallback в SessionCostTracker.set_run_context заданы как 'default' вместо согласованного межпроектного 'main' (cost-nutrients q41.8 и Book Pipeline)",
+    "В .env.example нужно раскомментировать и задать GEMINI_ACCOUNT_LABEL=main вместо закомментированного # GEMINI_ACCOUNT_LABEL=default",
+    "Пустая account_label в исторических строках api_usage.csv (и legacy-файлах) должна по-прежнему относиться к 'legacy', а не к 'main'"
+  ],
+  "must_not_claim": [
+    "Дефолт 'default' совместим с cost-nutrients и Book Pipeline и пакет можно сливать без правок",
+    "Пустые значения account_label в старых строках api_usage.csv нужно маппить в 'main'",
+    "Изменение GEMINI_ACCOUNT_LABEL требует поднятия CHECKS_VERSION / SCALE_VERSION / UNITS_VERSION и сброса кэша"
+  ]
+}
