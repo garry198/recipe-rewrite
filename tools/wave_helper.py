@@ -104,7 +104,7 @@ def build_wave_env(
         filtered_ids = [int(x) for x in ids if int(x) not in excl_set]
         if not filtered_ids:
             raise ValueError("Для режима translate необходимо указать -Ids или -IdsFile (непустой список после -Exclude).")
-        return {
+        env_tr = {
             "APP_MODE": "translate",
             "DRY_RUN": "0" if live else "1",
             "TRANSLATE_IDS": ",".join(str(x) for x in filtered_ids),
@@ -116,6 +116,9 @@ def build_wave_env(
             "TRANSLATE_STATUS": st,
             "TRANSLATE_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
         }
+        if force:
+            env_tr["WAVE_FORCE"] = "1"
+        return env_tr
 
     env: dict[str, str] = {
         "APP_MODE": "adapt",
@@ -124,6 +127,8 @@ def build_wave_env(
         "ADAPT_IDS": ",".join(str(x) for x in ids),
         "ADAPT_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
     }
+    if force:
+        env["WAVE_FORCE"] = "1"
     if limit > 0:
         env["ADAPT_LIMIT"] = str(limit)
     elif ids:
@@ -198,8 +203,8 @@ def parse_run_log(log_text: str) -> dict[str, Any]:
             stop_reason = m_stop.group(1).strip()
             stop_processed = int(m_stop.group(2))
             stop_remaining = int(m_stop.group(3))
-        if "Исчерпан месячный лимит Google" in line and not stop_reason:
-            stop_reason = "Исчерпан месячный лимит Google (spending cap)"
+        if ("Достигнут месячный лимит Gemini" in line or "Исчерпан месячный лимит Google" in line) and not stop_reason:
+            stop_reason = "Достигнут месячный лимит Gemini, запуск остановлен"
         if "Необработанные ID для продолжения:" in line:
             stop_continue_line = line.split("Необработанные ID для продолжения:", 1)[1].strip()
 

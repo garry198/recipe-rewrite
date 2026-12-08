@@ -109,7 +109,7 @@ try {
         python -u rewr-transl.py 2>&1 | ForEach-Object {
             $line = $_.ToString()
             $line | Out-File -FilePath $runLog -Append -Encoding utf8
-            if ($line -match "\| ERROR \|" -or $line -match "Прогресс:\s*\d+/\d+\s+рецептов" -or $line -match "Остановка волны:") {
+            if ($line -match "\| ERROR \|" -or $line -match "Прогресс:\s*\d+/\d+\s+рецептов" -or $line -match "Остановка волны:" -or $line -match "Остаток лимита Gemini:" -or $line -match "Достигнут месячный лимит Gemini" -or $line -match "\| WARNING \|.*quota_state") {
                 Write-Host $line
             }
         }

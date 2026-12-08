@@ -12,12 +12,18 @@ from pathlib import Path
 from typing import Any, Sequence
 
 DEFAULT_HUB_USAGE_LEDGER = r"C:\Мои документы\Py\_hub\api_usage\usage.jsonl"
+DEFAULT_HUB_QUOTA_STATE = r"C:\Мои документы\Py\_hub\api_usage\quota_state.json"
 SCHEMA_VERSION = 1
+VALID_EVENT_STATUSES = ("attempt", "ok", "error", "spend_cap_reached")
+DEFAULT_PRICING_USD_PER_MILLION: dict[str, tuple[float, float]] = {
+    "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-3.6-flash": (0.75, 3.75),
+}
 
 _HTTP_STATUS_RE = re.compile(r"\b([45]\d{2})\b")
 _ERROR_CODE_RE = re.compile(
     r"\b("
-    r"RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|INTERNAL|"
+    r"SPEND_CAP_REACHED|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|INTERNAL|"
     r"INVALID_ARGUMENT|PERMISSION_DENIED|UNAUTHENTICATED|FAILED_PRECONDITION|"
     r"PAYMENT_REQUIRED|TOO_MANY_REQUESTS|SERVICE_UNAVAILABLE|BAD_GATEWAY|GATEWAY_TIMEOUT"
     r")\b"
@@ -34,6 +40,144 @@ def resolve_hub_ledger_path(explicit_path: str | Path | None = None) -> Path | N
         return Path(DEFAULT_HUB_USAGE_LEDGER)
     raw = env_val.strip()
     return Path(raw) if raw else None
+
+
+def resolve_hub_quota_path(explicit_path: str | Path | None = None) -> Path | None:
+    """Возвращает путь к quota_state.json (env HUB_QUOTA_STATE или дефолт). Пустая строка в env отключает чтение."""
+    if explicit_path is not None:
+        raw = str(explicit_path).strip()
+        return Path(raw) if raw else None
+    env_val = os.getenv("HUB_QUOTA_STATE")
+    if env_val is None:
+        return Path(DEFAULT_HUB_QUOTA_STATE)
+    raw = env_val.strip()
+    return Path(raw) if raw else None
+
+
+def estimate_prompt_cost_usd(
+    prompt_text: str,
+    model_name: str,
+    pricing_table: dict[str, tuple[float, float]] | None = None,
+) -> tuple[float | None, bool]:
+    """Оценивает стоимость запроса по длине промпта (~4 символа на токен, выход ~0.5 входа)."""
+    table = pricing_table if pricing_table is not None else DEFAULT_PRICING_USD_PER_MILLION
+    if model_name not in table:
+        return None, False
+    if not prompt_text:
+        return 0.0, True
+    in_price, out_price = table[model_name]
+    est_in = max(1, len(prompt_text) // 4)
+    est_out = max(1, est_in // 2)
+    cost = (est_in * in_price + est_out * out_price) / 1_000_000
+    return round(cost, 6), True
+
+
+def estimate_wave_cost_usd(
+    recipe_count: int,
+    model_name: str,
+    pricing_table: dict[str, tuple[float, float]] | None = None,
+) -> float:
+    """Оценивает стоимость волны по числу рецептов и тарифам модели."""
+    if recipe_count <= 0:
+        return 0.0
+    table = pricing_table if pricing_table is not None else DEFAULT_PRICING_USD_PER_MILLION
+    in_price, out_price = table.get(model_name, (0.75, 3.75))
+    est_in = 1500 * int(recipe_count)
+    est_out = 400 * int(recipe_count)
+    return round((est_in * in_price + est_out * out_price) / 1_000_000, 6)
+
+
+def _parse_utc_iso(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    s = raw.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def calculate_remaining_quota_usd(
+    quota_state_path: str | Path | None = None,
+    ledger_path: str | Path | None = None,
+    logger: logging.Logger | None = None,
+) -> float | None:
+    """Считает остаток месячного лимита Gemini по quota_state.json и usage.jsonl.
+
+    При недоступности или ошибке чтения quota_state.json пишет WARNING и возвращает None.
+    """
+    log = logger or logging.getLogger(__name__)
+    q_path = resolve_hub_quota_path(quota_state_path)
+    if q_path is None:
+        log.warning("Путь к quota_state.json отключён — проверка остатка пропущена.")
+        return None
+    try:
+        raw_quota = json.loads(q_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.warning(f"Не удалось прочитать quota_state.json ({q_path}): {exc}")
+        return None
+
+    if not isinstance(raw_quota, dict):
+        log.warning(f"Некорректный формат quota_state.json ({q_path}): ожидался JSON-объект")
+        return None
+
+    try:
+        monthly_limit = float(raw_quota["monthly_limit_usd"])
+        billing_floor = float(raw_quota["billing_floor_usd"])
+    except (KeyError, TypeError, ValueError) as exc:
+        log.warning(f"В quota_state.json ({q_path}) отсутствуют лимиты: {exc}")
+        return None
+
+    floor_dt = _parse_utc_iso(raw_quota.get("billing_floor_at"))
+    if floor_dt is None:
+        log.warning(f"В quota_state.json ({q_path}) некорректный billing_floor_at")
+        return None
+
+    spent_after_floor = 0.0
+    l_path = resolve_hub_ledger_path(ledger_path)
+    if l_path is not None and l_path.is_file():
+        by_attempt: dict[str, tuple[str, float]] = {}
+        try:
+            lines = l_path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            log.warning(f"Не удалось прочитать usage.jsonl ({l_path}): {exc}")
+            lines = []
+        for idx, line in enumerate(lines, start=1):
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                ev = json.loads(text)
+            except ValueError:
+                log.warning(f"Пропущена битая строка {idx} в {l_path}")
+                continue
+            if not isinstance(ev, dict):
+                continue
+            ev_dt = _parse_utc_iso(ev.get("timestamp"))
+            if ev_dt is None or ev_dt <= floor_dt:
+                continue
+            raw_cost = ev.get("estimated_cost_usd")
+            try:
+                ev_cost = float(raw_cost) if raw_cost is not None else 0.0
+            except (TypeError, ValueError):
+                ev_cost = 0.0
+            ev_status = str(ev.get("status") or "ok").strip().lower()
+            aid = ev.get("attempt_id")
+            if isinstance(aid, str) and aid.strip():
+                aid_key = aid.strip()
+                prev = by_attempt.get(aid_key)
+                if prev is None or prev[0] == "attempt" or ev_status != "attempt":
+                    by_attempt[aid_key] = (ev_status, ev_cost)
+            else:
+                spent_after_floor += ev_cost
+        spent_after_floor += sum(c for _, c in by_attempt.values())
+
+    return round(monthly_limit - billing_floor - spent_after_floor, 6)
 
 
 def extract_error_info(exc: BaseException) -> tuple[int | None, str]:
@@ -97,8 +241,14 @@ def build_usage_event(
     http_status: int | None = 200,
     error_code: str | None = None,
     response_received: bool = True,
+    status: str = "ok",
+    attempt_id: str | None = None,
+    web_search_queries: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Формирует событие реестра usage.jsonl формата schema_version 1."""
+    status_clean = (status or "ok").strip().lower()
+    if status_clean not in VALID_EVENT_STATUSES:
+        raise ValueError(f"Недопустимый status события: {status!r}")
     in_tok = int(input_tokens or 0)
     cached_tok = int(cached_content_tokens or 0)
     billable_in = max(0, in_tok - cached_tok)
@@ -106,10 +256,14 @@ def build_usage_event(
     elapsed_val = round(float(elapsed_seconds), 3) if elapsed_seconds is not None else None
     mode_clean = (app_mode or "unknown").strip().lower()
     tl_clean = (thinking_level or "").strip().lower() or None
+    aid_val = str(attempt_id).strip() if attempt_id else str(uuid.uuid4())
+    queries_val = [str(q) for q in web_search_queries] if web_search_queries is not None else []
 
     return {
         "schema_version": SCHEMA_VERSION,
         "event_id": str(uuid.uuid4()),
+        "attempt_id": aid_val,
+        "status": status_clean,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "run_id": str(run_id or ""),
         "consumer": "rewrite",
@@ -135,6 +289,7 @@ def build_usage_event(
         "elapsed_seconds": elapsed_val,
         "prompts": int(prompts),
         "grounding_queries": 0,
+        "webSearchQueries": queries_val,
         "http_status": int(http_status) if http_status is not None else None,
         "error_code": error_code,
         "response_received": bool(response_received),

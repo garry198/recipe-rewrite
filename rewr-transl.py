@@ -56,6 +56,9 @@ load_dotenv(BASE_DIR / ".env", override=False)
 from tools.hub_usage_ledger import (  # noqa: E402
     append_usage_event,
     build_usage_event,
+    calculate_remaining_quota_usd,
+    estimate_prompt_cost_usd,
+    estimate_wave_cost_usd,
     extract_error_info,
 )
 from tools.name_normalize import normalize_dish_name  # noqa: E402
@@ -1145,6 +1148,8 @@ class SessionCostTracker:
         self.run_ts = ""
         self.thinking_level = globals().get("THINKING_LEVEL", "low")
         self.hub_ledger_path: str | Path | None = None
+        self.hub_quota_path: str | Path | None = None
+        self._attempt_by_resp_id: dict[int, str] = {}
 
     def set_run_context(
         self,
@@ -1184,6 +1189,9 @@ class SessionCostTracker:
         http_status: int | None = 200,
         error_code: str | None = None,
         response_received: bool = True,
+        status: str = "ok",
+        attempt_id: str | None = None,
+        web_search_queries: Sequence[str] | None = None,
     ) -> bool:
         _build = globals().get("build_usage_event")
         _append = globals().get("append_usage_event")
@@ -1216,8 +1224,60 @@ class SessionCostTracker:
             http_status=http_status,
             error_code=error_code,
             response_received=response_received,
+            status=status,
+            attempt_id=attempt_id,
+            web_search_queries=web_search_queries,
         )
         return _append(event, ledger_path=self.hub_ledger_path, logger=LOGGER)
+
+    def bind_response_attempt(self, response: Any, attempt_id: str) -> None:
+        if response is not None and attempt_id:
+            self._attempt_by_resp_id[id(response)] = attempt_id
+
+    def pop_response_attempt(self, response: Any) -> str | None:
+        if response is None:
+            return None
+        return self._attempt_by_resp_id.pop(id(response), None)
+
+    def record_attempt(
+        self,
+        model_name: str,
+        prompt_text: str = "",
+        recipe_ids: Sequence[int] = (),
+        *,
+        batch_no: int | None = None,
+        attempt_id: str | None = None,
+    ) -> str:
+        import uuid as _uuid
+        aid = str(attempt_id).strip() if attempt_id else str(_uuid.uuid4())
+        _est = globals().get("estimate_prompt_cost_usd")
+        if _est is None:
+            try:
+                from tools.hub_usage_ledger import estimate_prompt_cost_usd as _est
+            except ImportError:
+                from hub_usage_ledger import estimate_prompt_cost_usd as _est
+        est_cost, known = _est(prompt_text, model_name, MODEL_PRICING_USD_PER_MILLION)
+        self._record_hub_usage(
+            model_name=model_name,
+            prompt=0,
+            cached=0,
+            cand=0,
+            thoughts=0,
+            tool=0,
+            total=0,
+            billed_output=0,
+            cost=est_cost,
+            pricing_known=known,
+            recipe_ids=recipe_ids,
+            batch_no=batch_no,
+            elapsed_seconds=None,
+            http_status=None,
+            error_code=None,
+            response_received=False,
+            status="attempt",
+            attempt_id=aid,
+        )
+        return aid
 
     def record_failed_call(
         self,
@@ -1227,6 +1287,8 @@ class SessionCostTracker:
         *,
         batch_no: int | None = None,
         elapsed_seconds: float | None = None,
+        attempt_id: str | None = None,
+        status: str = "error",
     ) -> bool:
         _extract = globals().get("extract_error_info")
         if _extract is None:
@@ -1253,6 +1315,8 @@ class SessionCostTracker:
             http_status=http_status,
             error_code=error_code,
             response_received=False,
+            status=status,
+            attempt_id=attempt_id,
         )
 
     def _prepare_usage_file(self) -> bool:
@@ -1284,6 +1348,7 @@ class SessionCostTracker:
         *,
         batch_no: int | None = None,
         elapsed_seconds: float | None = None,
+        attempt_id: str | None = None,
     ) -> float:
         if not usage_metadata:
             return 0.0
@@ -1338,6 +1403,8 @@ class SessionCostTracker:
             http_status=200,
             error_code=None,
             response_received=True,
+            status="ok",
+            attempt_id=attempt_id,
         )
         return cost
 
@@ -2711,7 +2778,7 @@ class SpendingCapExhaustedError(RuntimeError):
     """Месячный лимит Google (spending cap / quota) исчерпан — повторы бесполезны."""
 
 
-SPENDING_CAP_MSG = "Исчерпан месячный лимит Google. Поднимите лимит и повторите ту же команду, кэш сохранён."
+SPENDING_CAP_MSG = "Достигнут месячный лимит Gemini, запуск остановлен. Поднимите лимит и повторите ту же команду, кэш сохранён."
 
 
 def is_spending_cap_error(exc: BaseException) -> bool:
@@ -2719,10 +2786,16 @@ def is_spending_cap_error(exc: BaseException) -> bool:
 
     При сомнении возвращает False (считаем ошибку временной).
     """
+    status_attr = str(getattr(exc, "status", "") or "").upper()
     msg = str(exc).lower()
-    if not ("429" in msg or "resource_exhausted" in msg or "resource exhausted" in msg):
+    if "spend_cap_reached" in status_attr.lower():
+        return True
+    if not ("429" in msg or "resource_exhausted" in msg or "resource exhausted" in msg or "spend_cap_reached" in msg):
         return False
     hard_cap_markers = (
+        "spend_cap_reached",
+        "spend_cap",
+        "spend cap",
         "spending cap",
         "spending_cap",
         "spend limit",
@@ -2789,27 +2862,44 @@ def call_api_with_retries(
         return [int(r["rewrite_row_id"] if r.get("rewrite_row_id") is not None else r["recipe_id"]) for r in rows_seq]
 
     def _try_call(rows_seq: Sequence[dict[str, Any]]) -> Any:
+        import uuid as _uuid
         rids = _row_ids(rows_seq)
         prompt_text = build_prompt_fn(rows_seq)
+        effective_model = model_name or globals().get("GEMINI_MODEL", "")
         max_attempts = 1 + max(0, int(retries))
         last_exc: Exception | None = None
         for attempt in range(max_attempts):
+            attempt_id = str(_uuid.uuid4())
+            if hasattr(tracker, "record_attempt"):
+                attempt_id = tracker.record_attempt(
+                    effective_model,
+                    prompt_text=prompt_text,
+                    recipe_ids=rids,
+                    batch_no=batch_no,
+                    attempt_id=attempt_id,
+                )
             t0 = time.monotonic()
             try:
-                return call_fn(prompt_text)
+                resp = call_fn(prompt_text)
+                if hasattr(tracker, "bind_response_attempt"):
+                    tracker.bind_response_attempt(resp, attempt_id)
+                return resp
             except Exception as exc:
                 elapsed = time.monotonic() - t0
                 last_exc = exc
+                is_cap = is_spending_cap_error(exc)
                 tracker.failed_calls += 1
                 if hasattr(tracker, "record_failed_call"):
                     tracker.record_failed_call(
-                        model_name or globals().get("GEMINI_MODEL", ""),
+                        effective_model,
                         exc,
                         recipe_ids=rids,
                         batch_no=batch_no,
                         elapsed_seconds=elapsed,
+                        attempt_id=attempt_id,
+                        status="spend_cap_reached" if is_cap else "error",
                     )
-                if is_spending_cap_error(exc):
+                if is_cap:
                     logger.error(f"[API] {SPENDING_CAP_MSG} (исходная ошибка: {exc})")
                     raise SpendingCapExhaustedError(str(exc)) from exc
                 logger.warning(
@@ -2841,6 +2931,48 @@ def call_api_with_retries(
             except Exception:
                 results.append((s_id, None))
         return results
+
+
+def check_wave_quota(
+    total_recipes: int,
+    model_name: str,
+    *,
+    force: bool = False,
+    tracker: SessionCostTracker | None = None,
+    logger: logging.Logger | None = None,
+) -> bool:
+    """Проверяет остаток месячного лимита Gemini и выводит оценку волны.
+
+    Возвращает True, если запуск разрешён (остаток >= оценки, или передан force, или quota_state.json недоступен).
+    """
+    log = logger or LOGGER
+    _calc = globals().get("calculate_remaining_quota_usd")
+    _est_wave = globals().get("estimate_wave_cost_usd")
+    if _calc is None or _est_wave is None:
+        try:
+            from tools.hub_usage_ledger import (
+                calculate_remaining_quota_usd as _calc,
+                estimate_wave_cost_usd as _est_wave,
+            )
+        except ImportError:
+            from hub_usage_ledger import (
+                calculate_remaining_quota_usd as _calc,
+                estimate_wave_cost_usd as _est_wave,
+            )
+    q_path = tracker.hub_quota_path if tracker is not None else None
+    l_path = tracker.hub_ledger_path if tracker is not None else None
+    remaining = _calc(quota_state_path=q_path, ledger_path=l_path, logger=log)
+    wave_est = _est_wave(total_recipes, model_name, MODEL_PRICING_USD_PER_MILLION)
+    if remaining is None:
+        return True
+    log.info(f"Остаток лимита Gemini: ${remaining:.4f}, оценка волны: ${wave_est:.4f}")
+    if remaining < wave_est and not force:
+        log.error(
+            f"Остаток лимита Gemini (${remaining:.4f}) меньше оценки волны (${wave_est:.4f}). "
+            "Запуск остановлен (передайте -Force для принудительного запуска)."
+        )
+        return False
+    return True
 
 
 def main() -> int:
@@ -2999,6 +3131,13 @@ def main() -> int:
     max_consecutive_failed_batches = 3
     stop_exit_code = 0
     retry_var = "TRANSLATE_IDS" if APP_MODE == "translate" else ("ADAPT_IDS" if APP_MODE == "adapt" else "REWRITE_IDS")
+    wave_force = bool(ADAPT_FORCE or os.getenv("WAVE_FORCE", "0").strip().lower() in ("1", "true", "yes"))
+    if not check_wave_quota(total_recipes, GEMINI_MODEL, force=wave_force, tracker=SESSION_TRACKER, logger=LOGGER):
+        try:
+            connection.close()
+        except Exception:
+            pass
+        return 2
 
     def _skipped_total() -> int:
         return len(
@@ -3218,6 +3357,7 @@ def main() -> int:
                                 continue
 
                             usage = getattr(response, "usage_metadata", None)
+                            resp_attempt_id = SESSION_TRACKER.pop_response_attempt(response)
                             if usage:
                                 batch_api_cost = SESSION_TRACKER.add_usage(
                                     usage,
@@ -3225,9 +3365,31 @@ def main() -> int:
                                     recipe_ids=req_ids,
                                     batch_no=batch_number,
                                     elapsed_seconds=call_elapsed_by_resp.get(id(response)),
+                                    attempt_id=resp_attempt_id,
                                 )
                                 LOGGER.info(
                                     f"Tokens: {usage.total_token_count} | Стоимость API: ${batch_api_cost:.6f}"
+                                )
+                            elif resp_attempt_id:
+                                SESSION_TRACKER._record_hub_usage(
+                                    model_name=GEMINI_MODEL,
+                                    prompt=0,
+                                    cached=0,
+                                    cand=0,
+                                    thoughts=0,
+                                    tool=0,
+                                    total=0,
+                                    billed_output=0,
+                                    cost=0.0 if GEMINI_MODEL in MODEL_PRICING_USD_PER_MILLION else None,
+                                    pricing_known=GEMINI_MODEL in MODEL_PRICING_USD_PER_MILLION,
+                                    recipe_ids=req_ids,
+                                    batch_no=batch_number,
+                                    elapsed_seconds=call_elapsed_by_resp.get(id(response)),
+                                    http_status=200,
+                                    error_code=None,
+                                    response_received=True,
+                                    status="ok",
+                                    attempt_id=resp_attempt_id,
                                 )
 
                             parsed = getattr(response, "parsed", None)
@@ -3439,7 +3601,7 @@ def main() -> int:
                 ]
                 LOGGER.error(SPENDING_CAP_MSG)
                 LOGGER.error(
-                    f"Остановка волны: причина=Исчерпан месячный лимит Google (spending cap) | "
+                    f"Остановка волны: причина=Достигнут месячный лимит Gemini, запуск остановлен | "
                     f"обработано={processed_recipes_total} | осталось={len(remaining_ids)}"
                 )
                 if remaining_ids:
