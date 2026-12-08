@@ -86,6 +86,7 @@ def build_wave_env(
     locale: str = "",
     status: str = "",
     repo_root: Path | None = None,
+    ignore_quota: bool = False,
 ) -> dict[str, str]:
     mode_norm = (mode or "adapt").strip().lower()
     if mode_norm not in VALID_MODES:
@@ -104,7 +105,7 @@ def build_wave_env(
         filtered_ids = [int(x) for x in ids if int(x) not in excl_set]
         if not filtered_ids:
             raise ValueError("Для режима translate необходимо указать -Ids или -IdsFile (непустой список после -Exclude).")
-        return {
+        env_tr = {
             "APP_MODE": "translate",
             "DRY_RUN": "0" if live else "1",
             "TRANSLATE_IDS": ",".join(str(x) for x in filtered_ids),
@@ -116,6 +117,9 @@ def build_wave_env(
             "TRANSLATE_STATUS": st,
             "TRANSLATE_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
         }
+        if ignore_quota:
+            env_tr["WAVE_IGNORE_QUOTA"] = "1"
+        return env_tr
 
     env: dict[str, str] = {
         "APP_MODE": "adapt",
@@ -124,6 +128,8 @@ def build_wave_env(
         "ADAPT_IDS": ",".join(str(x) for x in ids),
         "ADAPT_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
     }
+    if ignore_quota:
+        env["WAVE_IGNORE_QUOTA"] = "1"
     if limit > 0:
         env["ADAPT_LIMIT"] = str(limit)
     elif ids:
@@ -198,8 +204,8 @@ def parse_run_log(log_text: str) -> dict[str, Any]:
             stop_reason = m_stop.group(1).strip()
             stop_processed = int(m_stop.group(2))
             stop_remaining = int(m_stop.group(3))
-        if "Исчерпан месячный лимит Google" in line and not stop_reason:
-            stop_reason = "Исчерпан месячный лимит Google (spending cap)"
+        if ("Достигнут месячный лимит Gemini" in line or "Исчерпан месячный лимит Google" in line) and not stop_reason:
+            stop_reason = "Достигнут месячный лимит Gemini, запуск остановлен"
         if "Необработанные ID для продолжения:" in line:
             stop_continue_line = line.split("Необработанные ID для продолжения:", 1)[1].strip()
 
@@ -350,6 +356,7 @@ def main() -> int:
     p_prep.add_argument("--exclude-file", default="wave_exclude.txt")
     p_prep.add_argument("--exclude", default="")
     p_prep.add_argument("--scale", type=int, default=0)
+    p_prep.add_argument("--ignore-quota", action="store_true")
 
     p_sum = sub.add_parser("summarize")
     p_sum.add_argument("--summary", type=Path, required=True)
@@ -381,6 +388,7 @@ def main() -> int:
                 mode=args.mode,
                 locale=args.locale,
                 status=args.status,
+                ignore_quota=args.ignore_quota,
             )
         except ValueError as exc:
             print(f"Ошибка параметров волны: {exc}", file=sys.stderr)

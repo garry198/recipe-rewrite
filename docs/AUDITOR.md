@@ -44,6 +44,7 @@
   - Бэкап `backups\translate_<locale>_<ts>.jsonl` создаётся до первого API-запроса (только затрагиваемые строки целевой локали); `logs\rewrite_ids_translate_<locale>_<ts>.txt` пишется до `commit()`.
 - **Контракт с `cost-nutrients`:** готовые к пересчёту ID передаются в `cost-nutrients` через `_hub`. Готовая для книги строка: `status='active'`, `needs_reprice=0`, `dish_cost_local IS NOT NULL`.
 - **SQL-изменения в коде:** проверять псевдонимы таблиц при `INSERT ... SELECT` из той же таблицы, порядок параметров `?`, отсутствие неквалифицированных `id` в `ON DUPLICATE KEY UPDATE`.
+- **Общий журнал Gemini и квота (`_hub\api_usage\`):** перед вызовом пишется `status=attempt` (с `attempt_id`), после — `ok|error|spend_cap_reached` с тем же `attempt_id`; перед волной проверяется остаток по `quota_state.json` + `usage.jsonl` (стоп при нехватке без `-Force`), при `429 SPEND_CAP_REACHED` — немедленный стоп без ретраев.
 
 ## 5. Известные ловушки (реальные инциденты)
 1. **Зелёные тесты без БД скрыли ошибку MariaDB (r19 → r24):** `INSERT INTO recipe_rewrite ... SELECT ... FROM recipe_rewrite ... ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)` проходил unit-тесты на моках, но в MariaDB падал с `Column 'id' in UPDATE is ambiguous`. Исправлено в `r24`: псевдоним `AS src` и `LAST_INSERT_ID(recipe_rewrite.id)` + тест SQL-строки.

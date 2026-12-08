@@ -28,9 +28,13 @@ from tools.hub_usage_ledger import (  # noqa: E402
     SCHEMA_VERSION,
     append_usage_event,
     build_usage_event,
+    calculate_remaining_quota_usd,
+    estimate_prompt_cost_usd,
+    estimate_wave_cost_usd,
     extract_error_info,
     resolve_hub_ledger_path,
 )
+from tools import wave_helper as wh  # noqa: E402
 
 SCRIPT = ROOT / "rewr-transl.py"
 SRC = SCRIPT.read_text(encoding="utf-8")
@@ -38,6 +42,8 @@ SRC = SCRIPT.read_text(encoding="utf-8")
 REQUIRED_FIELDS = {
     "schema_version",
     "event_id",
+    "attempt_id",
+    "status",
     "timestamp",
     "run_id",
     "consumer",
@@ -63,6 +69,7 @@ REQUIRED_FIELDS = {
     "elapsed_seconds",
     "prompts",
     "grounding_queries",
+    "webSearchQueries",
     "http_status",
     "error_code",
     "response_received",
@@ -103,6 +110,9 @@ def _load_tracker_and_retries(logger: logging.Logger) -> dict[str, Any]:
         },
         "append_usage_event": append_usage_event,
         "build_usage_event": build_usage_event,
+        "calculate_remaining_quota_usd": calculate_remaining_quota_usd,
+        "estimate_prompt_cost_usd": estimate_prompt_cost_usd,
+        "estimate_wave_cost_usd": estimate_wave_cost_usd,
         "extract_error_info": extract_error_info,
     }
     exec(SRC[SRC.index("def api_key_fingerprint"): SRC.index("SESSION_TRACKER =")], ns)
@@ -229,6 +239,9 @@ class TestHubUsageLedger(unittest.TestCase):
             self.assertEqual(ev["http_status"], 200)
             self.assertIsNone(ev["error_code"])
             self.assertIs(ev["response_received"], True)
+            self.assertEqual(ev["status"], "ok")
+            self.assertEqual(uuid.UUID(ev["attempt_id"]).version, 4)
+            self.assertEqual(ev["webSearchQueries"], [])
             self.assertEqual(ev["account"], "main")
             self.assertEqual(ev["key_fp"], expected_fp)
 
@@ -308,9 +321,12 @@ class TestHubUsageLedger(unittest.TestCase):
             raw = ledger_path.read_text(encoding="utf-8")
             self.assertNotIn("SECRET_PROMPT_TEXT_DO_NOT_LOG", raw)
             events = [json.loads(line) for line in raw.splitlines() if line.strip()]
-            self.assertEqual(len(events), 3)
+            self.assertEqual(len(events), 4)
 
-            ev429, ev402, ev503 = events
+            ev_attempt, ev429, ev402, ev503 = events
+            self.assertEqual(ev_attempt["status"], "attempt")
+            self.assertEqual(ev_attempt["attempt_id"], ev429["attempt_id"])
+            self.assertEqual(ev429["status"], "spend_cap_reached")
             self.assertEqual(ev429["http_status"], 429)
             self.assertEqual(ev429["error_code"], "RESOURCE_EXHAUSTED")
             self.assertIs(ev429["response_received"], False)
@@ -329,10 +345,12 @@ class TestHubUsageLedger(unittest.TestCase):
             ):
                 self.assertEqual(ev429[tok_field], 0, f"{tok_field} must be 0 on failed call")
 
+            self.assertEqual(ev402["status"], "error")
             self.assertEqual(ev402["http_status"], 402)
             self.assertEqual(ev402["error_code"], "PAYMENT_REQUIRED")
             self.assertIs(ev402["response_received"], False)
 
+            self.assertEqual(ev503["status"], "error")
             self.assertEqual(ev503["http_status"], 503)
             self.assertEqual(ev503["error_code"], "UNAVAILABLE")
             self.assertIs(ev503["response_received"], False)
@@ -366,6 +384,292 @@ class TestHubUsageLedger(unittest.TestCase):
                 any("общий реестр" in r.getMessage() for r in warnings),
                 f"Ожидался WARNING о недоступности реестра, получено: {[r.getMessage() for r in warnings]}",
             )
+
+    def test_attempt_and_ok_on_successful_call(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ledger_path = tmp_path / "usage.jsonl"
+            os.environ["HUB_USAGE_LEDGER"] = str(ledger_path)
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.USAGE_LOG = tmp_path / "api_usage.csv"
+            tracker.set_run_context("main", "33f602dc", "hash_ok", "adapt", True, "20261208_080000")
+
+            rows = [{"rewrite_row_id": 101, "recipe_id": 101}]
+            resp_obj = SimpleNamespace(
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=1200,
+                    cached_content_token_count=0,
+                    candidates_token_count=300,
+                    thoughts_token_count=50,
+                    tool_use_prompt_token_count=0,
+                    total_token_count=1550,
+                )
+            )
+
+            responses = self.ns["call_api_with_retries"](
+                lambda _pt: resp_obj,
+                rows,
+                lambda _rs: "A" * 800,
+                retries=1,
+                backoff=[0.0],
+                split_on_fail=False,
+                tracker=tracker,
+                sleep_fn=lambda _: None,
+                logger=self.logger,
+                batch_no=1,
+                model_name="gemini-3.8-flash",
+            )
+            self.assertEqual(len(responses), 1)
+            req_ids, got_resp = responses[0]
+            tracker.add_usage(
+                got_resp.usage_metadata,
+                "gemini-3.8-flash",
+                recipe_ids=req_ids,
+                batch_no=1,
+                attempt_id=tracker.pop_response_attempt(got_resp),
+            )
+
+            events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(events), 2)
+            ev_att, ev_ok = events
+            self.assertEqual(ev_att["status"], "attempt")
+            self.assertEqual(ev_ok["status"], "ok")
+            self.assertEqual(ev_att["attempt_id"], ev_ok["attempt_id"])
+            self.assertEqual(uuid.UUID(ev_att["attempt_id"]).version, 4)
+            self.assertEqual(ev_att["total_tokens"], 0)
+            self.assertGreater(ev_att["estimated_cost_usd"], 0.0)
+            self.assertEqual(ev_ok["total_tokens"], 1550)
+            self.assertEqual(ev_ok["webSearchQueries"], [])
+
+    def test_attempt_and_error_with_retry_new_attempt_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ledger_path = tmp_path / "usage.jsonl"
+            os.environ["HUB_USAGE_LEDGER"] = str(ledger_path)
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.USAGE_LOG = tmp_path / "api_usage.csv"
+            tracker.set_run_context("main", "33f602dc", "hash_err", "translate", False, "20261208_080100")
+
+            rows = [{"rewrite_row_id": 201, "recipe_id": 201}]
+            calls = {"n": 0}
+
+            def fail_rate_limit(_pt: str) -> Any:
+                calls["n"] += 1
+                raise _FakeApiError(429, "RESOURCE_EXHAUSTED", "Rate limit exceeded (RPM), try again")
+
+            with self.assertRaises(_FakeApiError):
+                self.ns["call_api_with_retries"](
+                    fail_rate_limit,
+                    rows,
+                    lambda _rs: "Prompt text " * 40,
+                    retries=1,
+                    backoff=[0.0],
+                    split_on_fail=False,
+                    tracker=tracker,
+                    sleep_fn=lambda _: None,
+                    logger=self.logger,
+                    batch_no=2,
+                    model_name="gemini-3.8-flash",
+                )
+
+            self.assertEqual(calls["n"], 2)
+            events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(events), 4)
+            att1, err1, att2, err2 = events
+            self.assertEqual(att1["status"], "attempt")
+            self.assertEqual(err1["status"], "error")
+            self.assertEqual(att1["attempt_id"], err1["attempt_id"])
+            self.assertEqual(att2["status"], "attempt")
+            self.assertEqual(err2["status"], "error")
+            self.assertEqual(att2["attempt_id"], err2["attempt_id"])
+            self.assertNotEqual(att1["attempt_id"], att2["attempt_id"])
+
+    def test_spend_cap_reached_stops_without_retries_and_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ledger_path = tmp_path / "usage.jsonl"
+            os.environ["HUB_USAGE_LEDGER"] = str(ledger_path)
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.USAGE_LOG = tmp_path / "api_usage.csv"
+            tracker.set_run_context("main", "33f602dc", "hash_cap", "adapt", False, "20261208_080200")
+
+            rows = [{"rewrite_row_id": 301, "recipe_id": 301}, {"rewrite_row_id": 302, "recipe_id": 302}]
+            calls = {"n": 0}
+
+            def fail_spend_cap(_pt: str) -> Any:
+                calls["n"] += 1
+                raise _FakeApiError(429, "SPEND_CAP_REACHED", "Monthly spending cap reached")
+
+            with self.assertRaises(self.ns["SpendingCapExhaustedError"]):
+                self.ns["call_api_with_retries"](
+                    fail_spend_cap,
+                    rows,
+                    lambda _rs: "Prompt " * 50,
+                    retries=3,
+                    backoff=[0.0],
+                    split_on_fail=True,
+                    tracker=tracker,
+                    sleep_fn=lambda _: None,
+                    logger=self.logger,
+                    batch_no=1,
+                    model_name="gemini-3.8-flash",
+                )
+
+            self.assertEqual(calls["n"], 1)
+            events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(events), 2)
+            att, cap = events
+            self.assertEqual(att["status"], "attempt")
+            self.assertEqual(cap["status"], "spend_cap_reached")
+            self.assertEqual(att["attempt_id"], cap["attempt_id"])
+            self.assertEqual(cap["http_status"], 429)
+            self.assertEqual(cap["error_code"], "SPEND_CAP_REACHED")
+
+            run_log = tmp_path / "run.log"
+            run_log.write_text(
+                "2026-12-08 08:02:01 | ERROR | Достигнут месячный лимит Gemini, запуск остановлен.\n"
+                "2026-12-08 08:02:01 | ERROR | Остановка волны: причина=Достигнут месячный лимит Gemini, запуск остановлен | обработано=0 | осталось=2\n",
+                encoding="utf-8",
+            )
+            summary_path = tmp_path / "summary.md"
+            wh.write_wave_summary(summary_path, run_log, {"APP_MODE": "adapt", "DRY_RUN": "0"}, 2, "20261208_080200")
+            summary_text = summary_path.read_text(encoding="utf-8")
+            self.assertIn("Достигнут месячный лимит Gemini, запуск остановлен", summary_text)
+
+    def test_quota_balance_calculation_from_fixtures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            quota_path = tmp_path / "quota_state.json"
+            ledger_path = tmp_path / "usage.jsonl"
+
+            quota_path.write_text(
+                json.dumps(
+                    {
+                        "monthly_limit_usd": 11.0,
+                        "billing_floor_usd": 9.47,
+                        "billing_floor_at": "2026-12-07T08:00:00+00:00",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            events = [
+                # До billing_floor_at — не учитывается
+                {"timestamp": "2026-12-07T07:59:59+00:00", "status": "ok", "attempt_id": "old", "estimated_cost_usd": 0.5},
+                # Пара attempt + ok после floor — учитывается только ok (0.015), без двойного счёта
+                {"timestamp": "2026-12-07T08:05:00+00:00", "status": "attempt", "attempt_id": "a1", "estimated_cost_usd": 0.01},
+                {"timestamp": "2026-12-07T08:05:05+00:00", "status": "ok", "attempt_id": "a1", "estimated_cost_usd": 0.015},
+                # Висячий attempt без итога — учитывается по оценке (0.005)
+                {"timestamp": "2026-12-07T08:10:00+00:00", "status": "attempt", "attempt_id": "a2", "estimated_cost_usd": 0.005},
+                # Старая запись без attempt_id после floor — учитывается (0.01)
+                {"timestamp": "2026-12-07T08:15:00+00:00", "status": "ok", "estimated_cost_usd": 0.01},
+            ]
+            ledger_path.write_text(
+                "\n".join(json.dumps(e) for e in events) + "\n",
+                encoding="utf-8",
+            )
+
+            rem = calculate_remaining_quota_usd(quota_path, ledger_path, logger=self.logger)
+            self.assertAlmostEqual(rem, 11.0 - 9.47 - 0.03, places=6)
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.hub_quota_path = quota_path
+            tracker.hub_ledger_path = ledger_path
+            # 1000 рецептов -> оценка ~$2.625 > остаток $1.50
+            self.assertFalse(
+                self.ns["check_wave_quota"](
+                    1000, "gemini-3.8-flash", ignore_quota=False, tracker=tracker, logger=self.logger
+                )
+            )
+            err_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.ERROR]
+            self.assertTrue(
+                any("передайте -IgnoreQuota для принудительного запуска" in m for m in err_msgs),
+                f"Ожидалось сообщение с -IgnoreQuota, получено: {err_msgs}",
+            )
+            self.assertTrue(
+                self.ns["check_wave_quota"](
+                    1000, "gemini-3.8-flash", ignore_quota=True, tracker=tracker, logger=self.logger
+                )
+            )
+            info_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.INFO]
+            self.assertTrue(any("Остаток лимита Gemini:" in m and "оценка волны:" in m for m in info_msgs))
+            warn_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+            self.assertTrue(any("WAVE_IGNORE_QUOTA=1" in m for m in warn_msgs))
+
+    def test_adapt_force_does_not_bypass_quota_while_ignore_quota_does(self) -> None:
+        env_force = wh.build_wave_env(ids=[101], force=True)
+        self.assertEqual(env_force["ADAPT_FORCE"], "1")
+        self.assertNotIn("WAVE_FORCE", env_force)
+        self.assertNotIn("WAVE_IGNORE_QUOTA", env_force)
+
+        env_ignore = wh.build_wave_env(ids=[101], ignore_quota=True)
+        self.assertEqual(env_ignore["WAVE_IGNORE_QUOTA"], "1")
+
+        # Проверяем, что в main() ADAPT_FORCE=1 без WAVE_IGNORE_QUOTA не отменяет стоп по квоте (код 2)
+        self.assertNotIn("WAVE_FORCE", SRC)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            quota_path = tmp_path / "quota_state.json"
+            ledger_path = tmp_path / "usage.jsonl"
+            quota_path.write_text(
+                json.dumps(
+                    {
+                        "monthly_limit_usd": 10.0,
+                        "billing_floor_usd": 9.99,
+                        "billing_floor_at": "2026-12-07T08:00:00+00:00",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ledger_path.write_text("", encoding="utf-8")
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.hub_quota_path = quota_path
+            tracker.hub_ledger_path = ledger_path
+
+            old_ignore = os.environ.pop("WAVE_IGNORE_QUOTA", None)
+            try:
+                # Имитация логики main(): ADAPT_FORCE=1, но WAVE_IGNORE_QUOTA не задан -> код 2
+                ignore_flag = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
+                allowed = self.ns["check_wave_quota"](
+                    100, "gemini-3.8-flash", ignore_quota=ignore_flag, tracker=tracker, logger=self.logger
+                )
+                exit_code = 0 if allowed else 2
+                self.assertEqual(exit_code, 2)
+
+                # С WAVE_IGNORE_QUOTA=1 -> проходит с WARNING в логе
+                os.environ["WAVE_IGNORE_QUOTA"] = "1"
+                ignore_flag_on = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
+                allowed_on = self.ns["check_wave_quota"](
+                    100, "gemini-3.8-flash", ignore_quota=ignore_flag_on, tracker=tracker, logger=self.logger
+                )
+                self.assertTrue(allowed_on)
+                warn_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+                self.assertTrue(any("WAVE_IGNORE_QUOTA=1" in m for m in warn_msgs))
+            finally:
+                if old_ignore is None:
+                    os.environ.pop("WAVE_IGNORE_QUOTA", None)
+                else:
+                    os.environ["WAVE_IGNORE_QUOTA"] = old_ignore
+
+    def test_unavailable_quota_state_logs_warning_without_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_quota = Path(tmp) / "missing_quota_state.json"
+            rem = calculate_remaining_quota_usd(missing_quota, Path(tmp) / "usage.jsonl", logger=self.logger)
+            self.assertIsNone(rem)
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.hub_quota_path = missing_quota
+            tracker.hub_ledger_path = Path(tmp) / "usage.jsonl"
+            self.assertTrue(
+                self.ns["check_wave_quota"](
+                    10, "gemini-3.8-flash", ignore_quota=False, tracker=tracker, logger=self.logger
+                )
+            )
+            warnings = [r for r in self.handler.records if r.levelno == logging.WARNING]
+            self.assertTrue(any("quota_state.json" in r.getMessage() for r in warnings))
 
 
 if __name__ == "__main__":

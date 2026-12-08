@@ -22,7 +22,8 @@ param(
     [int]$Scale = 0,
     [ValidateSet("", "draft", "active")]
     [string]$Status = "",
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$IgnoreQuota
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +48,7 @@ if ($Force)   { $prepArgs += "--force" }
 if ($Live)    { $prepArgs += "--live" }
 if ($Exclude) { $prepArgs += @("--exclude", $Exclude) }
 if ($Scale -gt 0) { $prepArgs += @("--scale", "$Scale") }
+if ($IgnoreQuota) { $prepArgs += "--ignore-quota" }
 
 $prepJson = python @prepArgs
 if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить параметры волны." }
@@ -109,7 +111,7 @@ try {
         python -u rewr-transl.py 2>&1 | ForEach-Object {
             $line = $_.ToString()
             $line | Out-File -FilePath $runLog -Append -Encoding utf8
-            if ($line -match "\| ERROR \|" -or $line -match "Прогресс:\s*\d+/\d+\s+рецептов" -or $line -match "Остановка волны:") {
+            if ($line -match "\| ERROR \|" -or $line -match "Прогресс:\s*\d+/\d+\s+рецептов" -or $line -match "Остановка волны:" -or $line -match "Остаток лимита Gemini:" -or $line -match "Достигнут месячный лимит Gemini" -or $line -match "\| WARNING \|.*(quota_state|IgnoreQuota|WAVE_IGNORE_QUOTA)") {
                 Write-Host $line
             }
         }
