@@ -1068,8 +1068,16 @@ def _numbers(text: str, words: bool = False) -> Counter:
     return Counter(nums)
 
 
-def final_check(text: str) -> list[str]:
-    return sorted({m.group(0) for m in _LEFTOVER_RE.finditer(text)})
+# Слова из _LEFTOVER_RE, которые являются обычными словами целевого языка (r31: «quart» = четверть во fr_FR).
+_LOCALE_IGNORED_LEFTOVERS = {
+    "fr_FR": {"quart", "quarts"},
+}
+
+
+def final_check(text: str, locale: str | None = None) -> list[str]:
+    loc = locale or TARGET_LOCALE
+    ignored = _LOCALE_IGNORED_LEFTOVERS.get(loc, set())
+    return sorted({m.group(0) for m in _LEFTOVER_RE.finditer(text) if m.group(0).lower() not in ignored})
 
 
 def validate_translation(item, prot: dict, locale: str | None = None) -> list[str]:
@@ -3508,6 +3516,7 @@ def main() -> int:
 
                                     leftovers = final_check(
                                         item.ingredients_list + "\n" + item.cooking_instructions,
+                                        locale=TARGET_LOCALE,
                                     )
                                     if leftovers:
                                         LOGGER.error(
