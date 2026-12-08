@@ -579,13 +579,80 @@ class TestHubUsageLedger(unittest.TestCase):
             tracker.hub_ledger_path = ledger_path
             # 1000 рецептов -> оценка ~$2.625 > остаток $1.50
             self.assertFalse(
-                self.ns["check_wave_quota"](1000, "gemini-3.8-flash", force=False, tracker=tracker, logger=self.logger)
+                self.ns["check_wave_quota"](
+                    1000, "gemini-3.8-flash", ignore_quota=False, tracker=tracker, logger=self.logger
+                )
+            )
+            err_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.ERROR]
+            self.assertTrue(
+                any("передайте -IgnoreQuota для принудительного запуска" in m for m in err_msgs),
+                f"Ожидалось сообщение с -IgnoreQuota, получено: {err_msgs}",
             )
             self.assertTrue(
-                self.ns["check_wave_quota"](1000, "gemini-3.8-flash", force=True, tracker=tracker, logger=self.logger)
+                self.ns["check_wave_quota"](
+                    1000, "gemini-3.8-flash", ignore_quota=True, tracker=tracker, logger=self.logger
+                )
             )
             info_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.INFO]
             self.assertTrue(any("Остаток лимита Gemini:" in m and "оценка волны:" in m for m in info_msgs))
+            warn_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+            self.assertTrue(any("WAVE_IGNORE_QUOTA=1" in m for m in warn_msgs))
+
+    def test_adapt_force_does_not_bypass_quota_while_ignore_quota_does(self) -> None:
+        env_force = wh.build_wave_env(ids=[101], force=True)
+        self.assertEqual(env_force["ADAPT_FORCE"], "1")
+        self.assertNotIn("WAVE_FORCE", env_force)
+        self.assertNotIn("WAVE_IGNORE_QUOTA", env_force)
+
+        env_ignore = wh.build_wave_env(ids=[101], ignore_quota=True)
+        self.assertEqual(env_ignore["WAVE_IGNORE_QUOTA"], "1")
+
+        # Проверяем, что в main() ADAPT_FORCE=1 без WAVE_IGNORE_QUOTA не отменяет стоп по квоте (код 2)
+        self.assertNotIn("WAVE_FORCE", SRC)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            quota_path = tmp_path / "quota_state.json"
+            ledger_path = tmp_path / "usage.jsonl"
+            quota_path.write_text(
+                json.dumps(
+                    {
+                        "monthly_limit_usd": 10.0,
+                        "billing_floor_usd": 9.99,
+                        "billing_floor_at": "2026-12-07T08:00:00+00:00",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ledger_path.write_text("", encoding="utf-8")
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.hub_quota_path = quota_path
+            tracker.hub_ledger_path = ledger_path
+
+            old_ignore = os.environ.pop("WAVE_IGNORE_QUOTA", None)
+            try:
+                # Имитация логики main(): ADAPT_FORCE=1, но WAVE_IGNORE_QUOTA не задан -> код 2
+                ignore_flag = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
+                allowed = self.ns["check_wave_quota"](
+                    100, "gemini-3.8-flash", ignore_quota=ignore_flag, tracker=tracker, logger=self.logger
+                )
+                exit_code = 0 if allowed else 2
+                self.assertEqual(exit_code, 2)
+
+                # С WAVE_IGNORE_QUOTA=1 -> проходит с WARNING в логе
+                os.environ["WAVE_IGNORE_QUOTA"] = "1"
+                ignore_flag_on = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
+                allowed_on = self.ns["check_wave_quota"](
+                    100, "gemini-3.8-flash", ignore_quota=ignore_flag_on, tracker=tracker, logger=self.logger
+                )
+                self.assertTrue(allowed_on)
+                warn_msgs = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+                self.assertTrue(any("WAVE_IGNORE_QUOTA=1" in m for m in warn_msgs))
+            finally:
+                if old_ignore is None:
+                    os.environ.pop("WAVE_IGNORE_QUOTA", None)
+                else:
+                    os.environ["WAVE_IGNORE_QUOTA"] = old_ignore
 
     def test_unavailable_quota_state_logs_warning_without_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -597,7 +664,9 @@ class TestHubUsageLedger(unittest.TestCase):
             tracker.hub_quota_path = missing_quota
             tracker.hub_ledger_path = Path(tmp) / "usage.jsonl"
             self.assertTrue(
-                self.ns["check_wave_quota"](10, "gemini-3.8-flash", force=False, tracker=tracker, logger=self.logger)
+                self.ns["check_wave_quota"](
+                    10, "gemini-3.8-flash", ignore_quota=False, tracker=tracker, logger=self.logger
+                )
             )
             warnings = [r for r in self.handler.records if r.levelno == logging.WARNING]
             self.assertTrue(any("quota_state.json" in r.getMessage() for r in warnings))

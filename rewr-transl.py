@@ -2937,13 +2937,13 @@ def check_wave_quota(
     total_recipes: int,
     model_name: str,
     *,
-    force: bool = False,
+    ignore_quota: bool = False,
     tracker: SessionCostTracker | None = None,
     logger: logging.Logger | None = None,
 ) -> bool:
     """Проверяет остаток месячного лимита Gemini и выводит оценку волны.
 
-    Возвращает True, если запуск разрешён (остаток >= оценки, или передан force, или quota_state.json недоступен).
+    Возвращает True, если запуск разрешён (остаток >= оценки, или передан ignore_quota, или quota_state.json недоступен).
     """
     log = logger or LOGGER
     _calc = globals().get("calculate_remaining_quota_usd")
@@ -2966,10 +2966,16 @@ def check_wave_quota(
     if remaining is None:
         return True
     log.info(f"Остаток лимита Gemini: ${remaining:.4f}, оценка волны: ${wave_est:.4f}")
-    if remaining < wave_est and not force:
+    if remaining < wave_est:
+        if ignore_quota:
+            log.warning(
+                f"Остаток лимита Gemini (${remaining:.4f}) меньше оценки волны (${wave_est:.4f}), "
+                "но передан -IgnoreQuota (WAVE_IGNORE_QUOTA=1) — запуск продолжается."
+            )
+            return True
         log.error(
             f"Остаток лимита Gemini (${remaining:.4f}) меньше оценки волны (${wave_est:.4f}). "
-            "Запуск остановлен (передайте -Force для принудительного запуска)."
+            "Запуск остановлен (передайте -IgnoreQuota для принудительного запуска)."
         )
         return False
     return True
@@ -3131,8 +3137,8 @@ def main() -> int:
     max_consecutive_failed_batches = 3
     stop_exit_code = 0
     retry_var = "TRANSLATE_IDS" if APP_MODE == "translate" else ("ADAPT_IDS" if APP_MODE == "adapt" else "REWRITE_IDS")
-    wave_force = bool(ADAPT_FORCE or os.getenv("WAVE_FORCE", "0").strip().lower() in ("1", "true", "yes"))
-    if not check_wave_quota(total_recipes, GEMINI_MODEL, force=wave_force, tracker=SESSION_TRACKER, logger=LOGGER):
+    ignore_quota = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
+    if not check_wave_quota(total_recipes, GEMINI_MODEL, ignore_quota=ignore_quota, tracker=SESSION_TRACKER, logger=LOGGER):
         try:
             connection.close()
         except Exception:

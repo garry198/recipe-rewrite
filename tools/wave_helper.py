@@ -86,6 +86,7 @@ def build_wave_env(
     locale: str = "",
     status: str = "",
     repo_root: Path | None = None,
+    ignore_quota: bool = False,
 ) -> dict[str, str]:
     mode_norm = (mode or "adapt").strip().lower()
     if mode_norm not in VALID_MODES:
@@ -116,8 +117,8 @@ def build_wave_env(
             "TRANSLATE_STATUS": st,
             "TRANSLATE_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
         }
-        if force:
-            env_tr["WAVE_FORCE"] = "1"
+        if ignore_quota:
+            env_tr["WAVE_IGNORE_QUOTA"] = "1"
         return env_tr
 
     env: dict[str, str] = {
@@ -127,8 +128,8 @@ def build_wave_env(
         "ADAPT_IDS": ",".join(str(x) for x in ids),
         "ADAPT_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
     }
-    if force:
-        env["WAVE_FORCE"] = "1"
+    if ignore_quota:
+        env["WAVE_IGNORE_QUOTA"] = "1"
     if limit > 0:
         env["ADAPT_LIMIT"] = str(limit)
     elif ids:
@@ -355,6 +356,7 @@ def main() -> int:
     p_prep.add_argument("--exclude-file", default="wave_exclude.txt")
     p_prep.add_argument("--exclude", default="")
     p_prep.add_argument("--scale", type=int, default=0)
+    p_prep.add_argument("--ignore-quota", action="store_true")
 
     p_sum = sub.add_parser("summarize")
     p_sum.add_argument("--summary", type=Path, required=True)
@@ -386,6 +388,7 @@ def main() -> int:
                 mode=args.mode,
                 locale=args.locale,
                 status=args.status,
+                ignore_quota=args.ignore_quota,
             )
         except ValueError as exc:
             print(f"Ошибка параметров волны: {exc}", file=sys.stderr)
