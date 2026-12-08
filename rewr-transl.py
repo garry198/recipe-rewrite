@@ -60,6 +60,7 @@ from tools.hub_usage_ledger import (  # noqa: E402
     estimate_prompt_cost_usd,
     estimate_wave_cost_usd,
     extract_error_info,
+    get_model_pricing,
 )
 from tools.name_normalize import normalize_dish_name  # noqa: E402
 
@@ -202,11 +203,6 @@ EXPECTED_CSV_HEADER = [
     "Previous Instructions", "Rewritten Instructions",
     "recipe_id", "recipe_rewrite_id", "Status",
 ]
-
-MODEL_PRICING_USD_PER_MILLION = {
-    "gemini-3.8-flash": (0.75, 3.75),
-    "gemini-3.6-flash": (0.75, 3.75),
-}
 
 
 # ================= МАТЕМАТИКА РЕЦЕПТА =================
@@ -1170,6 +1166,15 @@ class SessionCostTracker:
         if thinking_level is not None:
             self.thinking_level = thinking_level
 
+    def _get_model_pricing(self, model_name: str) -> dict[str, Any]:
+        _get_pricing = globals().get("get_model_pricing")
+        if _get_pricing is None:
+            try:
+                from tools.hub_usage_ledger import get_model_pricing as _get_pricing
+            except ImportError:
+                from hub_usage_ledger import get_model_pricing as _get_pricing
+        return _get_pricing(model_name, logger=LOGGER)
+
     def _record_hub_usage(
         self,
         *,
@@ -1183,6 +1188,8 @@ class SessionCostTracker:
         billed_output: int,
         cost: float | None,
         pricing_known: bool,
+        pricing_source: str | None = None,
+        pricing_valid_until: str | None = None,
         recipe_ids: Sequence[int],
         batch_no: int | None = None,
         elapsed_seconds: float | None = None,
@@ -1214,7 +1221,8 @@ class SessionCostTracker:
             total_tokens=total,
             cost_usd=cost,
             pricing_known=pricing_known,
-            pricing_source="rewrite.MODEL_PRICING_USD_PER_MILLION" if pricing_known else None,
+            pricing_source=pricing_source if pricing_source is not None else ("pricing.json" if pricing_known else None),
+            pricing_valid_until=pricing_valid_until,
             recipe_ids=recipe_ids,
             account=self.account_label,
             key_fp=self.key_fp,
@@ -1256,7 +1264,7 @@ class SessionCostTracker:
                 from tools.hub_usage_ledger import estimate_prompt_cost_usd as _est
             except ImportError:
                 from hub_usage_ledger import estimate_prompt_cost_usd as _est
-        est_cost, known = _est(prompt_text, model_name, MODEL_PRICING_USD_PER_MILLION)
+        est_cost, known = _est(prompt_text, model_name, logger=LOGGER)
         self._record_hub_usage(
             model_name=model_name,
             prompt=0,
@@ -1268,6 +1276,8 @@ class SessionCostTracker:
             billed_output=0,
             cost=est_cost,
             pricing_known=known,
+            pricing_source="pricing.json" if known else None,
+            pricing_valid_until=None,
             recipe_ids=recipe_ids,
             batch_no=batch_no,
             elapsed_seconds=None,
@@ -1297,7 +1307,8 @@ class SessionCostTracker:
             except ImportError:
                 from hub_usage_ledger import extract_error_info as _extract
         http_status, error_code = _extract(exc)
-        known = model_name in MODEL_PRICING_USD_PER_MILLION
+        pricing = self._get_model_pricing(model_name)
+        known = bool(pricing["pricing_known"])
         return self._record_hub_usage(
             model_name=model_name,
             prompt=0,
@@ -1309,6 +1320,8 @@ class SessionCostTracker:
             billed_output=0,
             cost=0.0 if known else None,
             pricing_known=known,
+            pricing_source=pricing["pricing_source"],
+            pricing_valid_until=pricing["pricing_valid_until"],
             recipe_ids=recipe_ids,
             batch_no=batch_no,
             elapsed_seconds=elapsed_seconds,
@@ -1356,14 +1369,21 @@ class SessionCostTracker:
         prompt, cached = g("prompt_token_count"), g("cached_content_token_count")
         cand, thoughts = g("candidates_token_count"), g("thoughts_token_count")
         tool, total = g("tool_use_prompt_token_count"), g("total_token_count")
-        known = model_name in MODEL_PRICING_USD_PER_MILLION
+        pricing = self._get_model_pricing(model_name)
+        known = bool(pricing["pricing_known"])
         if not known and not self._warned_unknown:
-            LOGGER.warning(f"Модели '{model_name}' нет в MODEL_PRICING_USD_PER_MILLION — считаю по ценам по умолчанию "
-                           f"(0.75/3.75). Расход может не совпадать с биллингом: добавьте цены модели в таблицу.")
+            LOGGER.warning(
+                f"Модели '{model_name}' нет в pricing.json — считаю по блоку default "
+                f"({pricing['input_usd_per_1m']}/{pricing['output_usd_per_1m']}). "
+                "Расход может не совпадать с биллингом: добавьте цены модели в pricing.json."
+            )
             self._warned_unknown = True
-        input_price, output_price = MODEL_PRICING_USD_PER_MILLION.get(model_name, (0.75, 3.75))
+        input_price = float(pricing["input_usd_per_1m"])
+        output_price = float(pricing["output_usd_per_1m"])
+        cached_price = float(pricing["cached_input_usd_per_1m"])
+        billable_input = max(0, prompt - cached)
         billed_output = max(total - prompt, cand + thoughts + tool)
-        cost = (prompt * input_price + billed_output * output_price) / 1_000_000
+        cost = (billable_input * input_price + cached * cached_price + billed_output * output_price) / 1_000_000
         if total and total != prompt + cand + thoughts + tool:
             LOGGER.warning(f"usage: total={total} != prompt+candidates+thoughts+tool={prompt + cand + thoughts + tool}; "
                            f"считаю output как total-prompt={total - prompt}")
@@ -1397,6 +1417,8 @@ class SessionCostTracker:
             billed_output=billed_output,
             cost=cost,
             pricing_known=known,
+            pricing_source=pricing["pricing_source"],
+            pricing_valid_until=pricing["pricing_valid_until"],
             recipe_ids=recipe_ids,
             batch_no=batch_no,
             elapsed_seconds=elapsed_seconds,
@@ -2962,7 +2984,7 @@ def check_wave_quota(
     q_path = tracker.hub_quota_path if tracker is not None else None
     l_path = tracker.hub_ledger_path if tracker is not None else None
     remaining = _calc(quota_state_path=q_path, ledger_path=l_path, logger=log)
-    wave_est = _est_wave(total_recipes, model_name, MODEL_PRICING_USD_PER_MILLION)
+    wave_est = _est_wave(total_recipes, model_name, logger=log)
     if remaining is None:
         return True
     log.info(f"Остаток лимита Gemini: ${remaining:.4f}, оценка волны: ${wave_est:.4f}")
@@ -3377,6 +3399,8 @@ def main() -> int:
                                     f"Tokens: {usage.total_token_count} | Стоимость API: ${batch_api_cost:.6f}"
                                 )
                             elif resp_attempt_id:
+                                _fallback_pricing = get_model_pricing(GEMINI_MODEL, logger=LOGGER)
+                                _fallback_known = bool(_fallback_pricing["pricing_known"])
                                 SESSION_TRACKER._record_hub_usage(
                                     model_name=GEMINI_MODEL,
                                     prompt=0,
@@ -3386,8 +3410,10 @@ def main() -> int:
                                     tool=0,
                                     total=0,
                                     billed_output=0,
-                                    cost=0.0 if GEMINI_MODEL in MODEL_PRICING_USD_PER_MILLION else None,
-                                    pricing_known=GEMINI_MODEL in MODEL_PRICING_USD_PER_MILLION,
+                                    cost=0.0 if _fallback_known else None,
+                                    pricing_known=_fallback_known,
+                                    pricing_source=_fallback_pricing["pricing_source"],
+                                    pricing_valid_until=_fallback_pricing["pricing_valid_until"],
                                     recipe_ids=req_ids,
                                     batch_no=batch_number,
                                     elapsed_seconds=call_elapsed_by_resp.get(id(response)),
