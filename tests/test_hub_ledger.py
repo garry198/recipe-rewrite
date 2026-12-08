@@ -24,15 +24,19 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tools.hub_usage_ledger import (  # noqa: E402
+    DEFAULT_HUB_PRICING_PATH,
     DEFAULT_HUB_USAGE_LEDGER,
     SCHEMA_VERSION,
     append_usage_event,
     build_usage_event,
     calculate_remaining_quota_usd,
+    clear_pricing_cache,
     estimate_prompt_cost_usd,
     estimate_wave_cost_usd,
     extract_error_info,
+    get_model_pricing,
     resolve_hub_ledger_path,
+    resolve_hub_pricing_path,
 )
 from tools import wave_helper as wh  # noqa: E402
 
@@ -64,6 +68,7 @@ REQUIRED_FIELDS = {
     "cost_usd_grounding",
     "pricing_known",
     "pricing_source",
+    "pricing_valid_until",
     "pricing_period",
     "recipe_ids",
     "elapsed_seconds",
@@ -104,10 +109,7 @@ def _load_tracker_and_retries(logger: logging.Logger) -> dict[str, Any]:
         "APP_MODE": "translate",
         "DRY_RUN": False,
         "LOGGER": logger,
-        "MODEL_PRICING_USD_PER_MILLION": {
-            "gemini-3.8-flash": (0.75, 3.75),
-            "gemini-3.6-flash": (0.75, 3.75),
-        },
+        "get_model_pricing": get_model_pricing,
         "append_usage_event": append_usage_event,
         "build_usage_event": build_usage_event,
         "calculate_remaining_quota_usd": calculate_remaining_quota_usd,
@@ -137,12 +139,48 @@ class TestHubUsageLedger(unittest.TestCase):
         self.logger.addHandler(self.handler)
         self.ns = _load_tracker_and_retries(self.logger)
         self._old_env = os.environ.get("HUB_USAGE_LEDGER")
+        self._old_pricing_env = os.environ.get("HUB_PRICING_PATH")
+        self._pricing_tmpdir = tempfile.TemporaryDirectory()
+        self._fixture_pricing_path = Path(self._pricing_tmpdir.name) / "pricing.json"
+        self._fixture_pricing_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "models": {
+                        "gemini-3.8-flash": {
+                            "input_usd_per_1m": 0.75,
+                            "output_usd_per_1m": 3.75,
+                            "cached_input_usd_per_1m": 0.075,
+                        },
+                        "gemini-3.6-flash": {
+                            "input_usd_per_1m": 0.75,
+                            "output_usd_per_1m": 3.75,
+                            "cached_input_usd_per_1m": 0.075,
+                        },
+                        "default": {
+                            "input_usd_per_1m": 0.75,
+                            "output_usd_per_1m": 3.75,
+                            "cached_input_usd_per_1m": 0.075,
+                        },
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.environ["HUB_PRICING_PATH"] = str(self._fixture_pricing_path)
+        clear_pricing_cache()
 
     def tearDown(self) -> None:
         if self._old_env is None:
             os.environ.pop("HUB_USAGE_LEDGER", None)
         else:
             os.environ["HUB_USAGE_LEDGER"] = self._old_env
+        if self._old_pricing_env is None:
+            os.environ.pop("HUB_PRICING_PATH", None)
+        else:
+            os.environ["HUB_PRICING_PATH"] = self._old_pricing_env
+        clear_pricing_cache()
+        self._pricing_tmpdir.cleanup()
 
     def test_env_path_resolution(self) -> None:
         os.environ.pop("HUB_USAGE_LEDGER", None)
@@ -229,7 +267,9 @@ class TestHubUsageLedger(unittest.TestCase):
             self.assertEqual(ev["cost_usd_tokens"], ev["estimated_cost_usd"])
             self.assertIsNone(ev["cost_usd_grounding"])
             self.assertIs(ev["pricing_known"], True)
-            self.assertEqual(ev["pricing_source"], "rewrite.MODEL_PRICING_USD_PER_MILLION")
+            self.assertEqual(ev["pricing_source"], "pricing.json")
+            self.assertIsNone(ev["pricing_valid_until"])
+            self.assertAlmostEqual(ev["estimated_cost_usd"], 0.003427, places=6)
             self.assertEqual(ev["pricing_period"], "standard")
             self.assertEqual(ev["recipe_ids"], [1239, 1240])
             self.assertTrue(all(isinstance(x, int) for x in ev["recipe_ids"]))
@@ -670,6 +710,173 @@ class TestHubUsageLedger(unittest.TestCase):
             )
             warnings = [r for r in self.handler.records if r.levelno == logging.WARNING]
             self.assertTrue(any("quota_state.json" in r.getMessage() for r in warnings))
+
+    def test_pricing_json_env_custom_rates_cached_and_unknown_default(self) -> None:
+        os.environ.pop("HUB_PRICING_PATH", None)
+        self.assertEqual(resolve_hub_pricing_path(), Path(DEFAULT_HUB_PRICING_PATH))
+        os.environ["HUB_PRICING_PATH"] = ""
+        self.assertIsNone(resolve_hub_pricing_path())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            custom_pricing = tmp_path / "custom_pricing.json"
+            custom_pricing.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "models": {
+                            "gemini-custom-test": {
+                                "input_usd_per_1m": 2.0,
+                                "output_usd_per_1m": 10.0,
+                                "cached_input_usd_per_1m": 0.2,
+                            },
+                            "default": {
+                                "input_usd_per_1m": 0.75,
+                                "output_usd_per_1m": 3.75,
+                                "cached_input_usd_per_1m": 0.075,
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.environ["HUB_PRICING_PATH"] = str(custom_pricing)
+            clear_pricing_cache()
+            self.assertEqual(resolve_hub_pricing_path(), custom_pricing)
+
+            ledger_path = tmp_path / "usage.jsonl"
+            os.environ["HUB_USAGE_LEDGER"] = str(ledger_path)
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.USAGE_LOG = tmp_path / "api_usage.csv"
+            tracker.set_run_context("main", "33f602dc", "hash_pr", "translate", False, "20261208_191500")
+
+            # Известная модель с кастомными ценами + cached + thinking
+            usage_known = SimpleNamespace(
+                prompt_token_count=1000,
+                cached_content_token_count=400,
+                candidates_token_count=200,
+                thoughts_token_count=100,
+                tool_use_prompt_token_count=0,
+                total_token_count=1300,
+            )
+            cost_known = tracker.add_usage(usage_known, "gemini-custom-test", recipe_ids=[11], batch_no=1)
+            # billable_input=600 * 2.0 + cached=400 * 0.2 + billed_output=300 * 10.0 = 4280 / 1e6 = 0.00428
+            self.assertAlmostEqual(cost_known, 0.00428, places=6)
+
+            # Кэширование файла на время запуска: после удаления файла данные всё ещё берутся из кэша
+            custom_pricing.unlink()
+            est_prompt, is_known = estimate_prompt_cost_usd("A" * 400, "gemini-custom-test", logger=self.logger)
+            self.assertTrue(is_known)
+            # est_in=100 * 2.0 + est_out=50 * 10.0 = 700 / 1e6 = 0.0007
+            self.assertAlmostEqual(est_prompt, 0.0007, places=6)
+            est_wave = estimate_wave_cost_usd(10, "gemini-custom-test", logger=self.logger)
+            # est_in=15000 * 2.0 + est_out=4000 * 10.0 = 70000 / 1e6 = 0.07
+            self.assertAlmostEqual(est_wave, 0.07, places=6)
+
+            # Неизвестная модель -> блок default, pricing_known=False
+            usage_unk = SimpleNamespace(
+                prompt_token_count=1000,
+                cached_content_token_count=0,
+                candidates_token_count=200,
+                thoughts_token_count=0,
+                tool_use_prompt_token_count=0,
+                total_token_count=1200,
+            )
+            tracker.add_usage(usage_unk, "gemini-unknown-model", recipe_ids=[12], batch_no=2)
+
+            events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(events), 2)
+            ev_known, ev_unk = events
+            self.assertIs(ev_known["pricing_known"], True)
+            self.assertEqual(ev_known["pricing_source"], "pricing.json")
+            self.assertIsNone(ev_known["pricing_valid_until"])
+            self.assertAlmostEqual(ev_known["estimated_cost_usd"], 0.00428, places=6)
+            self.assertEqual(ev_known["cost_usd_tokens"], ev_known["estimated_cost_usd"])
+            self.assertEqual(ev_known["billable_input_tokens"], 600)
+            self.assertEqual(ev_known["billable_output_tokens"], 300)
+
+            self.assertIs(ev_unk["pricing_known"], False)
+            self.assertIsNone(ev_unk["pricing_source"])
+            self.assertIsNone(ev_unk["pricing_valid_until"])
+            self.assertIsNone(ev_unk["estimated_cost_usd"])
+            self.assertIsNone(ev_unk["cost_usd_tokens"])
+
+    def test_pricing_json_missing_or_broken_falls_back_with_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            missing_pricing = tmp_path / "missing_pricing.json"
+            os.environ["HUB_PRICING_PATH"] = str(missing_pricing)
+            clear_pricing_cache()
+
+            p_missing = get_model_pricing("gemini-3.8-flash", logger=self.logger)
+            self.assertIs(p_missing["pricing_known"], False)
+            self.assertEqual(p_missing["input_usd_per_1m"], 0.75)
+            self.assertEqual(p_missing["output_usd_per_1m"], 3.75)
+            self.assertEqual(p_missing["cached_input_usd_per_1m"], 0.075)
+            warnings = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+            self.assertTrue(any("pricing.json" in m for m in warnings))
+
+            broken_pricing = tmp_path / "broken_pricing.json"
+            broken_pricing.write_text("{not valid json", encoding="utf-8")
+            os.environ["HUB_PRICING_PATH"] = str(broken_pricing)
+            clear_pricing_cache()
+            self.handler.records.clear()
+
+            ledger_path = tmp_path / "usage.jsonl"
+            os.environ["HUB_USAGE_LEDGER"] = str(ledger_path)
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.USAGE_LOG = tmp_path / "api_usage.csv"
+            tracker.set_run_context("main", "33f602dc", "hash_brk", "adapt", True, "20261208_192000")
+
+            usage_meta = SimpleNamespace(
+                prompt_token_count=2000,
+                cached_content_token_count=200,
+                candidates_token_count=400,
+                thoughts_token_count=100,
+                tool_use_prompt_token_count=0,
+                total_token_count=2500,
+            )
+            cost = tracker.add_usage(usage_meta, "gemini-3.8-flash", recipe_ids=[55], batch_no=1)
+            # (1800 * 0.75 + 200 * 0.075 + 500 * 3.75) / 1e6 = 0.00324
+            self.assertAlmostEqual(cost, 0.00324, places=6)
+            warnings2 = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+            self.assertTrue(any("pricing.json" in m for m in warnings2))
+
+    def test_dec05_fixture_cost_recalculates_to_068(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ledger_path = tmp_path / "usage.jsonl"
+            csv_path = tmp_path / "api_usage.csv"
+            os.environ["HUB_USAGE_LEDGER"] = str(ledger_path)
+
+            tracker = self.ns["SessionCostTracker"]()
+            tracker.USAGE_LOG = csv_path
+            tracker.set_run_context("main", "33f602dc", "5625008e", "translate", False, "20261205_180659")
+
+            # Фикстурные строки по профилю 05.12 (gemini-3.8-flash, cached=0), сумма $0.68
+            dec05_samples = [
+                (2223, 1623, "0.007753"),
+                (2445, 1887, "0.008910"),
+                (2698, 2177, "0.010187"),
+                (200000, 133686, "0.651323"),
+            ]
+            for idx, (prompt_t, out_t, expected_cost_str) in enumerate(dec05_samples, start=1):
+                usage_meta = SimpleNamespace(
+                    prompt_token_count=prompt_t,
+                    cached_content_token_count=0,
+                    candidates_token_count=out_t,
+                    thoughts_token_count=0,
+                    tool_use_prompt_token_count=0,
+                    total_token_count=prompt_t + out_t,
+                )
+                tracker.add_usage(usage_meta, "gemini-3.8-flash", recipe_ids=[idx], batch_no=idx)
+
+            rows = list(csv.DictReader(csv_path.open("r", encoding="utf-8-sig"), delimiter=";"))
+            self.assertEqual(len(rows), len(dec05_samples))
+            for row, (_, _, expected_cost_str) in zip(rows, dec05_samples):
+                self.assertEqual(row["cost_usd"], expected_cost_str)
+            total_usd = sum(float(r["cost_usd"]) for r in rows)
+            self.assertEqual(round(total_usd, 2), 0.68)
 
 
 if __name__ == "__main__":
