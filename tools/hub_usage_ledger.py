@@ -13,12 +13,12 @@ from typing import Any, Sequence
 
 DEFAULT_HUB_USAGE_LEDGER = r"C:\Мои документы\Py\_hub\api_usage\usage.jsonl"
 DEFAULT_HUB_QUOTA_STATE = r"C:\Мои документы\Py\_hub\api_usage\quota_state.json"
+DEFAULT_HUB_PRICING_PATH = r"C:\Мои документы\Py\_hub\api_usage\pricing.json"
 SCHEMA_VERSION = 1
 VALID_EVENT_STATUSES = ("attempt", "ok", "error", "spend_cap_reached")
-DEFAULT_PRICING_USD_PER_MILLION: dict[str, tuple[float, float]] = {
-    "gemini-3.8-flash": (0.75, 3.75),
-    "gemini-3.6-flash": (0.75, 3.75),
-}
+FALLBACK_PRICING_USD_PER_MILLION: tuple[float, float, float] = (0.75, 3.75, 0.075)
+PRICING_SOURCE_NAME = "pricing.json"
+_PRICING_CACHE: dict[str, dict[str, Any]] = {}
 
 _HTTP_STATUS_RE = re.compile(r"\b([45]\d{2})\b")
 _ERROR_CODE_RE = re.compile(
@@ -54,18 +54,127 @@ def resolve_hub_quota_path(explicit_path: str | Path | None = None) -> Path | No
     return Path(raw) if raw else None
 
 
+def resolve_hub_pricing_path(explicit_path: str | Path | None = None) -> Path | None:
+    """Возвращает путь к pricing.json (env HUB_PRICING_PATH или дефолт). Пустая строка в env отключает чтение."""
+    if explicit_path is not None:
+        raw = str(explicit_path).strip()
+        return Path(raw) if raw else None
+    env_val = os.getenv("HUB_PRICING_PATH")
+    if env_val is None:
+        return Path(DEFAULT_HUB_PRICING_PATH)
+    raw = env_val.strip()
+    return Path(raw) if raw else None
+
+
+def clear_pricing_cache() -> None:
+    """Сбрасывает кэш тарифов pricing.json."""
+    _PRICING_CACHE.clear()
+
+
+def load_pricing_config(
+    pricing_path: str | Path | None = None,
+    logger: logging.Logger | None = None,
+) -> dict[str, Any]:
+    """Читает и кэширует тарифы из pricing.json; при ошибке логирует WARNING и откатывается на 0.75/3.75."""
+    log = logger or logging.getLogger(__name__)
+    p_path = resolve_hub_pricing_path(pricing_path)
+    cache_key = str(p_path) if p_path is not None else "__DISABLED__"
+    cached = _PRICING_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    fallback = {
+        "models": {},
+        "default": FALLBACK_PRICING_USD_PER_MILLION,
+        "from_file": False,
+        "source": None,
+    }
+    if p_path is None:
+        log.warning("Путь к pricing.json отключён — использую тарифы по умолчанию (0.75/3.75, cached=10%).")
+        _PRICING_CACHE[cache_key] = fallback
+        return fallback
+
+    try:
+        raw = json.loads(p_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("ожидался JSON-объект")
+        raw_models = raw.get("models")
+        if not isinstance(raw_models, dict) or not raw_models:
+            raise ValueError("отсутствует или пуст блок 'models'")
+        models: dict[str, tuple[float, float, float]] = {}
+        for m_name, entry in raw_models.items():
+            if not isinstance(entry, dict):
+                raise ValueError(f"некорректная запись модели {m_name!r}")
+            in_p = float(entry["input_usd_per_1m"])
+            out_p = float(entry["output_usd_per_1m"])
+            raw_cached = entry.get("cached_input_usd_per_1m")
+            cached_p = float(raw_cached) if raw_cached is not None else round(in_p * 0.1, 6)
+            models[str(m_name)] = (in_p, out_p, cached_p)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning(
+            f"Не удалось загрузить pricing.json ({p_path}): {exc} — "
+            "использую тарифы по умолчанию (0.75/3.75, cached=10%)."
+        )
+        _PRICING_CACHE[cache_key] = fallback
+        return fallback
+
+    cfg = {
+        "models": models,
+        "default": models.get("default", FALLBACK_PRICING_USD_PER_MILLION),
+        "from_file": True,
+        "source": PRICING_SOURCE_NAME,
+    }
+    _PRICING_CACHE[cache_key] = cfg
+    return cfg
+
+
+def get_model_pricing(
+    model_name: str,
+    pricing_path: str | Path | None = None,
+    logger: logging.Logger | None = None,
+) -> dict[str, Any]:
+    """Возвращает тарифы модели из pricing.json (или default/откат) и метаданные pricing_known/source/valid_until."""
+    cfg = load_pricing_config(pricing_path=pricing_path, logger=logger)
+    models = cfg["models"]
+    if cfg["from_file"] and model_name in models and model_name != "default":
+        in_p, out_p, cached_p = models[model_name]
+        known = True
+        source = cfg["source"]
+    else:
+        in_p, out_p, cached_p = cfg["default"]
+        known = False
+        source = None
+    return {
+        "input_usd_per_1m": in_p,
+        "output_usd_per_1m": out_p,
+        "cached_input_usd_per_1m": cached_p,
+        "pricing_known": known,
+        "pricing_source": source,
+        "pricing_valid_until": None,
+    }
+
+
 def estimate_prompt_cost_usd(
     prompt_text: str,
     model_name: str,
     pricing_table: dict[str, tuple[float, float]] | None = None,
+    *,
+    pricing_path: str | Path | None = None,
+    logger: logging.Logger | None = None,
 ) -> tuple[float | None, bool]:
     """Оценивает стоимость запроса по длине промпта (~4 символа на токен, выход ~0.5 входа)."""
-    table = pricing_table if pricing_table is not None else DEFAULT_PRICING_USD_PER_MILLION
-    if model_name not in table:
-        return None, False
+    if pricing_table is not None:
+        if model_name not in pricing_table:
+            return None, False
+        in_price, out_price = pricing_table[model_name]
+    else:
+        pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
+        if not pricing["pricing_known"]:
+            return None, False
+        in_price = float(pricing["input_usd_per_1m"])
+        out_price = float(pricing["output_usd_per_1m"])
     if not prompt_text:
         return 0.0, True
-    in_price, out_price = table[model_name]
     est_in = max(1, len(prompt_text) // 4)
     est_out = max(1, est_in // 2)
     cost = (est_in * in_price + est_out * out_price) / 1_000_000
@@ -76,12 +185,22 @@ def estimate_wave_cost_usd(
     recipe_count: int,
     model_name: str,
     pricing_table: dict[str, tuple[float, float]] | None = None,
+    *,
+    pricing_path: str | Path | None = None,
+    logger: logging.Logger | None = None,
 ) -> float:
     """Оценивает стоимость волны по числу рецептов и тарифам модели."""
     if recipe_count <= 0:
         return 0.0
-    table = pricing_table if pricing_table is not None else DEFAULT_PRICING_USD_PER_MILLION
-    in_price, out_price = table.get(model_name, (0.75, 3.75))
+    if pricing_table is not None:
+        in_price, out_price = pricing_table.get(
+            model_name,
+            (FALLBACK_PRICING_USD_PER_MILLION[0], FALLBACK_PRICING_USD_PER_MILLION[1]),
+        )
+    else:
+        pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
+        in_price = float(pricing["input_usd_per_1m"])
+        out_price = float(pricing["output_usd_per_1m"])
     est_in = 1500 * int(recipe_count)
     est_out = 400 * int(recipe_count)
     return round((est_in * in_price + est_out * out_price) / 1_000_000, 6)
@@ -232,6 +351,7 @@ def build_usage_event(
     cost_usd: float | None,
     pricing_known: bool,
     pricing_source: str | None,
+    pricing_valid_until: str | None = None,
     recipe_ids: Sequence[int],
     account: str,
     key_fp: str,
@@ -284,6 +404,7 @@ def build_usage_event(
         "cost_usd_grounding": None,
         "pricing_known": bool(pricing_known),
         "pricing_source": pricing_source if pricing_known else None,
+        "pricing_valid_until": pricing_valid_until,
         "pricing_period": "standard",
         "recipe_ids": [int(rid) for rid in recipe_ids],
         "elapsed_seconds": elapsed_val,
