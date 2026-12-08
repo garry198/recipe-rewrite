@@ -312,5 +312,16 @@ check("r26: unique word counting treats repeated 'optional' across 2 lines as 1 
       "ingredients: остались английские слова" not in _fr_dup_probs,
       f"got={_fr_dup_probs!r}")
 
+# 6. r31: fr_FR «quart»/«quarts» (четверть) не считать US-единицей, остальные US-единицы и de_DE/en ловить
+check("r31: fr_FR ignores 'un quart de la préparation' in final_check",
+      _rt_mod.final_check("un quart de la préparation", locale="fr_FR") == [])
+check("r31: fr_FR ignores '3 quarts de tasse' in final_check",
+      _rt_mod.final_check("3 quarts de tasse", locale="fr_FR") == [])
+check("r31: fr_FR still catches '2 cups' (cup) and '350°F' in final_check",
+      _rt_mod.final_check("Ajouter 2 cups de farine et cuire à 350°F", locale="fr_FR") == ["cups", "°F"])
+check("r31: de_DE and en_US still catch 'quart'/'quarts' in final_check",
+      _rt_mod.final_check("1 quart Milch", locale="de_DE") == ["quart"]
+      and _rt_mod.final_check("2 quarts water", locale="en_US") == ["quarts"])
+
 print(f"\nИТОГО translate_wave: {'все тесты пройдены' if not fails else f'упало {len(fails)}: {fails}'}")
 sys.exit(1 if fails else 0)
