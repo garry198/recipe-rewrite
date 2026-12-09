@@ -42,7 +42,7 @@
 
 ## Оперативный статус (на 2026-11-25)
 
-- Правила проекта вынесены в `CLAUDE.md` / `GEMINI.md` и `skills/review_pack/SKILL.md` (ядро: `C:\Мои документы\Py\_hub\AGENT_STANDARDS.md`); `AGENTS.md` оставлен как заглушка-ссылка.
+- Правила проекта вынесены в `CLAUDE.md` / `GEMINI.md` и `skills/review_pack/SKILL.md` (ядро: `C:\kdp\_hub\AGENT_STANDARDS.md`); `AGENTS.md` оставлен как заглушка-ссылка.
 
 **Адаптация `recipes3` → `recipe_rewrite` (волны A–F):**
 - Волны **A–F** проведены через `tools/run_wave.ps1` (`r13–r15` слиты в `main`); кэш волн A–F в `gemini_cache/` сохранён и остаётся валидным (версии `u3/s23/c11` не менялись).

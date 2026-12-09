@@ -11,9 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
-DEFAULT_HUB_USAGE_LEDGER = r"C:\Мои документы\Py\_hub\api_usage\usage.jsonl"
-DEFAULT_HUB_QUOTA_STATE = r"C:\Мои документы\Py\_hub\api_usage\quota_state.json"
-DEFAULT_HUB_PRICING_PATH = r"C:\Мои документы\Py\_hub\api_usage\pricing.json"
+DEFAULT_HUB_USAGE_LEDGER = r"C:\kdp\_hub\api_usage\usage.jsonl"
+DEFAULT_HUB_QUOTA_STATE = r"C:\kdp\_hub\api_usage\quota_state.json"
+DEFAULT_HUB_PRICING_PATH = r"C:\kdp\_hub\api_usage\pricing.json"
 SCHEMA_VERSION = 1
 VALID_EVENT_STATUSES = ("attempt", "ok", "error", "spend_cap_reached")
 FALLBACK_PRICING_USD_PER_MILLION: tuple[float, float, float] = (0.75, 3.75, 0.075)

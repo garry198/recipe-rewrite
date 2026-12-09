@@ -1,4 +1,4 @@
-Общие правила: C:\Мои документы\Py\_hub\AGENT_STANDARDS.md — прочитать первым
+Общие правила: C:\kdp\_hub\AGENT_STANDARDS.md — прочитать первым
 
 # Правила проекта recipe-rewrite (`rw`)
 

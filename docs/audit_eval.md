@@ -33,7 +33,7 @@
 ## 4. Автоматическая проверка эталонов
 Список кейсов, размер `input/` (≤ 60 КБ), валидность `expected.json` и отсутствие секретов проверяются без БД и API:
 ```powershell
-cd "C:\Мои документы\Py\rewrite"
+cd "C:\kdp\engines\rewrite"
 python tools\audit_golden_list.py
 python tests\test_audit_golden.py
 ```
