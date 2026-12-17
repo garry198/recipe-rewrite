@@ -102,6 +102,7 @@ def load_pricing_config(
         if not isinstance(raw_models, dict) or not raw_models:
             raise ValueError("отсутствует или пуст блок 'models'")
         models: dict[str, tuple[float, float, float]] = {}
+        raw_entries: dict[str, dict[str, Any]] = {}
         for m_name, entry in raw_models.items():
             if not isinstance(entry, dict):
                 raise ValueError(f"некорректная запись модели {m_name!r}")
@@ -110,6 +111,7 @@ def load_pricing_config(
             raw_cached = entry.get("cached_input_usd_per_1m")
             cached_p = float(raw_cached) if raw_cached is not None else round(in_p * 0.1, 6)
             models[str(m_name)] = (in_p, out_p, cached_p)
+            raw_entries[str(m_name)] = entry
     except (OSError, ValueError, KeyError, TypeError) as exc:
         log.warning(
             f"Не удалось загрузить pricing.json ({p_path}): {exc} — "
@@ -120,6 +122,7 @@ def load_pricing_config(
 
     cfg = {
         "models": models,
+        "raw_entries": raw_entries,
         "default": models.get("default", FALLBACK_PRICING_USD_PER_MILLION),
         "from_file": True,
         "source": PRICING_SOURCE_NAME,
@@ -151,6 +154,57 @@ def get_model_pricing(
         "pricing_known": known,
         "pricing_source": source,
         "pricing_valid_until": None,
+    }
+
+
+def is_peak_utc(now: datetime | None = None) -> bool:
+    """Пик DeepSeek: пн-пт 01:00-04:00 и 06:00-10:00 UTC (граница 04:00/10:00 — вне пика)."""
+    if now is None:
+        dt = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        dt = now.replace(tzinfo=timezone.utc)
+    else:
+        dt = now.astimezone(timezone.utc)
+    if dt.weekday() >= 5:
+        return False
+    hour = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
+    return (1.0 <= hour < 4.0) or (6.0 <= hour < 10.0)
+
+
+def get_pricing_period(now: datetime | None = None) -> str:
+    """Возвращает 'peak' или 'off_peak' для DeepSeek по UTC-времени."""
+    return "peak" if is_peak_utc(now) else "off_peak"
+
+
+def get_deepseek_pricing(
+    model_name: str = "deepseek-flash",
+    now: datetime | None = None,
+    pricing_path: str | Path | None = None,
+    logger: logging.Logger | None = None,
+) -> dict[str, Any]:
+    """Возвращает тарифы DeepSeek (peak / off_peak) из pricing.json."""
+    period = get_pricing_period(now)
+    cfg = load_pricing_config(pricing_path=pricing_path, logger=logger)
+    base = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
+    raw_entries = cfg.get("raw_entries") or {}
+    entry = raw_entries.get(model_name) if cfg.get("from_file") else None
+    section = entry.get(period) if isinstance(entry, dict) else None
+    if isinstance(section, dict):
+        in_p = float(section.get("input_usd_per_1m", base["input_usd_per_1m"]))
+        out_p = float(section.get("output_usd_per_1m", base["output_usd_per_1m"]))
+        cached_p = float(section.get("cached_input_usd_per_1m", base["cached_input_usd_per_1m"]))
+    else:
+        in_p = float(base["input_usd_per_1m"])
+        out_p = float(base["output_usd_per_1m"])
+        cached_p = float(base["cached_input_usd_per_1m"])
+    return {
+        "input_usd_per_1m": in_p,
+        "output_usd_per_1m": out_p,
+        "cached_input_usd_per_1m": cached_p,
+        "pricing_period": period,
+        "pricing_known": bool(base["pricing_known"]),
+        "pricing_source": base["pricing_source"],
+        "pricing_valid_until": base["pricing_valid_until"],
     }
 
 
@@ -277,6 +331,8 @@ def calculate_remaining_quota_usd(
                 continue
             if not isinstance(ev, dict):
                 continue
+            if str(ev.get("provider") or "gemini").strip().lower() != "gemini":
+                continue
             ev_dt = _parse_utc_iso(ev.get("timestamp"))
             if ev_dt is None or ev_dt <= floor_dt:
                 continue
@@ -364,6 +420,10 @@ def build_usage_event(
     status: str = "ok",
     attempt_id: str | None = None,
     web_search_queries: Sequence[str] | None = None,
+    provider: str = "gemini",
+    pricing_period: str = "standard",
+    prompt_cache_hit_tokens: int | None = None,
+    prompt_cache_miss_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Формирует событие реестра usage.jsonl формата schema_version 1."""
     status_clean = (status or "ok").strip().lower()
@@ -379,7 +439,10 @@ def build_usage_event(
     aid_val = str(attempt_id).strip() if attempt_id else str(uuid.uuid4())
     queries_val = [str(q) for q in web_search_queries] if web_search_queries is not None else []
 
-    return {
+    provider_clean = (provider or "gemini").strip().lower()
+    period_clean = (pricing_period or "standard").strip() or "standard"
+
+    event: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "event_id": str(uuid.uuid4()),
         "attempt_id": aid_val,
@@ -387,6 +450,7 @@ def build_usage_event(
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "run_id": str(run_id or ""),
         "consumer": "rewrite",
+        "provider": provider_clean,
         "stage": f"rewrite/{mode_clean}",
         "batch_no": int(batch_no) if batch_no is not None else None,
         "model": str(model or ""),
@@ -405,7 +469,7 @@ def build_usage_event(
         "pricing_known": bool(pricing_known),
         "pricing_source": pricing_source if pricing_known else None,
         "pricing_valid_until": pricing_valid_until,
-        "pricing_period": "standard",
+        "pricing_period": period_clean,
         "recipe_ids": [int(rid) for rid in recipe_ids],
         "elapsed_seconds": elapsed_val,
         "prompts": int(prompts),
@@ -417,6 +481,11 @@ def build_usage_event(
         "account": str(account or "main"),
         "key_fp": str(key_fp or ""),
     }
+    if prompt_cache_hit_tokens is not None:
+        event["prompt_cache_hit_tokens"] = int(prompt_cache_hit_tokens)
+    if prompt_cache_miss_tokens is not None:
+        event["prompt_cache_miss_tokens"] = int(prompt_cache_miss_tokens)
+    return event
 
 
 def append_usage_event(

@@ -78,6 +78,16 @@
 4. Передать `logs/rewrite_ids_translate_<locale>_<ts>.txt` (указан в `summary.md`) в `cost-nutrients`; после расчёта цен владелец активирует строки (`status='active'`).
 5. Откат волны `translate`: `python tools/rollback_translate.py --backup backups/translate_<locale>_<ts>.jsonl --ids-file logs/rewrite_ids_translate_<locale>_<ts>.txt` (`dry-run` по умолчанию, `--apply` для записи).
 
+### Пилот провайдера (`-Pilot`, Gemini vs DeepSeek)
+1. Выборка 50 ID лежит в `logs/pilot/ids50.txt` (воспроизводимый `SELECT` без записи).
+2. Запуск пилота для каждого провайдера (запись в `recipe_rewrite` запрещена даже при `-Live`):
+   - Gemini: `.\tools\run_wave.ps1 -Mode adapt -IdsFile logs\pilot\ids50.txt -Pilot -Provider gemini`
+   - DeepSeek (`deepseek-flash`, ключ `DEEPSEEK_API_KEY` из окружения или `.env`, квота Gemini не проверяется и не уменьшается): `.\tools\run_wave.ps1 -Mode adapt -IdsFile logs\pilot\ids50.txt -Pilot -Provider deepseek`
+   - Результаты пишутся в `logs/pilot/<ts>/<provider>/<id>.json` и `logs/pilot/<ts>/compare.csv` (кэш в `gemini_cache/` разделён по провайдеру и модели).
+3. Сравнение и отчёт для ручного просмотра:
+   `& "C:\kdp\shared\.venv\Scripts\python.exe" tools\pilot_compare.py --csv logs\pilot\<ts1>\compare.csv logs\pilot\<ts2>\compare.csv --out logs\pilot\<ts2>\review10.md`
+   Отчёт `review10.md` показывает долю принятых, причины отклонений по провайдерам, суммарную стоимость и стоимость на принятый рецепт, а также 10 пар для ручного просмотра (id, название, состав/шаги, КБЖУ из БД `recipes3`).
+
 Процесс: воркер в `worker/rNN` (локальные коммиты) → `make_review_pack.ps1` → приёмка Claude → слияние владельцем через `.\tools\merge_branch.ps1 worker/rNN` (без GitHub PR).
 
 Источник идей для r06–r07: файлы ветки Book Pipeline (читать как референс, не копировать целиком: там US-ориентированные меры).

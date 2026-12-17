@@ -60,9 +60,17 @@ from tools.hub_usage_ledger import (  # noqa: E402
     estimate_prompt_cost_usd,
     estimate_wave_cost_usd,
     extract_error_info,
+    get_deepseek_pricing,
     get_model_pricing,
+    get_pricing_period,
+)
+from tools.deepseek_client import (  # noqa: E402
+    DEEPSEEK_MODEL as DEFAULT_DEEPSEEK_MODEL,
+    DeepSeekClient,
+    resolve_deepseek_api_key,
 )
 from tools.name_normalize import normalize_dish_name  # noqa: E402
+from tools.pilot_helper import build_pilot_record, write_pilot_outputs  # noqa: E402
 
 # ================= НАСТРОЙКА ЛОГОВ =================
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -174,6 +182,14 @@ HARD_PREP = {"drain", "squeez", "peel", "husk", "trim", "seed", "thaw"}  # 'soft
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 GEMINI_ACCOUNT_LABEL = os.getenv("GEMINI_ACCOUNT_LABEL", "main").strip() or "main"
 THINKING_LEVEL = os.getenv("THINKING_LEVEL", "low").lower()
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
+if LLM_PROVIDER not in ("gemini", "deepseek"):
+    raise ValueError("LLM_PROVIDER должен быть 'gemini' или 'deepseek'")
+DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL).strip() or DEFAULT_DEEPSEEK_MODEL
+DEEPSEEK_TIMEOUT_SEC = float(os.getenv("DEEPSEEK_TIMEOUT_SEC", "90.0"))
+ACTIVE_MODEL = DEEPSEEK_MODEL if LLM_PROVIDER == "deepseek" else GEMINI_MODEL
+PILOT_MODE = os.getenv("PILOT_MODE", "0").lower() in {"1", "true", "yes", "on"}
+PILOT_DIR_RAW = os.getenv("PILOT_DIR", "").strip()
 CACHE_TTL_DAYS = int(os.getenv("CACHE_TTL_DAYS", "30"))
 
 TARGET_LANG = os.getenv("TARGET_LANG", "fr").lower()
@@ -1151,6 +1167,7 @@ class SessionCostTracker:
         self.dry_run = DRY_RUN
         self.run_ts = ""
         self.thinking_level = globals().get("THINKING_LEVEL", "low")
+        self.provider = globals().get("LLM_PROVIDER", "gemini")
         self.hub_ledger_path: str | Path | None = None
         self.hub_quota_path: str | Path | None = None
         self._attempt_by_resp_id: dict[int, str] = {}
@@ -1164,6 +1181,7 @@ class SessionCostTracker:
         dry_run: bool,
         run_ts: str,
         thinking_level: str | None = None,
+        provider: str | None = None,
     ) -> None:
         self.account_label = account_label or "main"
         self.key_fp = key_fp
@@ -1173,6 +1191,8 @@ class SessionCostTracker:
         self.run_ts = run_ts
         if thinking_level is not None:
             self.thinking_level = thinking_level
+        if provider is not None:
+            self.provider = (provider or "gemini").strip().lower()
 
     def _get_model_pricing(self, model_name: str) -> dict[str, Any]:
         _get_pricing = globals().get("get_model_pricing")
@@ -1207,6 +1227,10 @@ class SessionCostTracker:
         status: str = "ok",
         attempt_id: str | None = None,
         web_search_queries: Sequence[str] | None = None,
+        provider: str | None = None,
+        pricing_period: str | None = None,
+        prompt_cache_hit_tokens: int | None = None,
+        prompt_cache_miss_tokens: int | None = None,
     ) -> bool:
         _build = globals().get("build_usage_event")
         _append = globals().get("append_usage_event")
@@ -1215,6 +1239,10 @@ class SessionCostTracker:
                 from tools.hub_usage_ledger import append_usage_event as _append, build_usage_event as _build
             except ImportError:
                 from hub_usage_ledger import append_usage_event as _append, build_usage_event as _build
+        eff_provider = (provider or getattr(self, "provider", "gemini") or "gemini").strip().lower()
+        eff_period = pricing_period or (
+            get_pricing_period() if eff_provider == "deepseek" else "standard"
+        )
         event = _build(
             run_id=self.run_ts,
             app_mode=self.app_mode,
@@ -1243,6 +1271,10 @@ class SessionCostTracker:
             status=status,
             attempt_id=attempt_id,
             web_search_queries=web_search_queries,
+            provider=eff_provider,
+            pricing_period=eff_period,
+            prompt_cache_hit_tokens=prompt_cache_hit_tokens,
+            prompt_cache_miss_tokens=prompt_cache_miss_tokens,
         )
         return _append(event, ledger_path=self.hub_ledger_path, logger=LOGGER)
 
@@ -1266,13 +1298,26 @@ class SessionCostTracker:
     ) -> str:
         import uuid as _uuid
         aid = str(attempt_id).strip() if attempt_id else str(_uuid.uuid4())
-        _est = globals().get("estimate_prompt_cost_usd")
-        if _est is None:
-            try:
-                from tools.hub_usage_ledger import estimate_prompt_cost_usd as _est
-            except ImportError:
-                from hub_usage_ledger import estimate_prompt_cost_usd as _est
-        est_cost, known = _est(prompt_text, model_name, logger=LOGGER)
+        if getattr(self, "provider", "gemini") == "deepseek":
+            ds_pr = get_deepseek_pricing(model_name, logger=LOGGER)
+            known = bool(ds_pr["pricing_known"])
+            if not prompt_text:
+                est_cost = 0.0 if known else None
+            else:
+                est_in = max(1, len(prompt_text) // 4)
+                est_out = max(1, est_in // 2)
+                est_cost = round(
+                    (est_in * float(ds_pr["input_usd_per_1m"]) + est_out * float(ds_pr["output_usd_per_1m"])) / 1_000_000,
+                    6,
+                )
+        else:
+            _est = globals().get("estimate_prompt_cost_usd")
+            if _est is None:
+                try:
+                    from tools.hub_usage_ledger import estimate_prompt_cost_usd as _est
+                except ImportError:
+                    from hub_usage_ledger import estimate_prompt_cost_usd as _est
+            est_cost, known = _est(prompt_text, model_name, logger=LOGGER)
         self._record_hub_usage(
             model_name=model_name,
             prompt=0,
@@ -1438,6 +1483,80 @@ class SessionCostTracker:
         )
         return cost
 
+    def add_deepseek_usage(
+        self,
+        ds_usage: Any,
+        model_name: str,
+        recipe_ids: Sequence[int] = (),
+        *,
+        batch_no: int | None = None,
+        elapsed_seconds: float | None = None,
+        attempt_id: str | None = None,
+        now: datetime | None = None,
+    ) -> float:
+        if not ds_usage:
+            return 0.0
+        prompt = int(getattr(ds_usage, "prompt_tokens", 0) or 0)
+        hit = int(getattr(ds_usage, "prompt_cache_hit_tokens", 0) or 0)
+        miss = int(getattr(ds_usage, "prompt_cache_miss_tokens", 0) or 0)
+        if miss <= 0:
+            miss = max(0, prompt - hit)
+        cand = int(getattr(ds_usage, "completion_tokens", 0) or 0)
+        thoughts = int(getattr(ds_usage, "reasoning_tokens", 0) or 0)
+        total = int(getattr(ds_usage, "total_tokens", 0) or (prompt + cand))
+        pricing = get_deepseek_pricing(model_name, now=now, logger=LOGGER)
+        known = bool(pricing["pricing_known"])
+        input_price = float(pricing["input_usd_per_1m"])
+        output_price = float(pricing["output_usd_per_1m"])
+        cached_price = float(pricing["cached_input_usd_per_1m"])
+        cost = (miss * input_price + hit * cached_price + cand * output_price) / 1_000_000
+        self.requests += 1
+        self.input_tokens += prompt
+        self.output_tokens += cand
+        self.thought_tokens += thoughts
+        self.total_cost_usd += cost
+        try:
+            write_header = self._prepare_usage_file()
+            with self.USAGE_LOG.open("a", newline="", encoding="utf-8-sig") as fh:
+                w = csv.writer(fh, delimiter=";")
+                if write_header:
+                    w.writerow(self.FIELDS)
+                w.writerow([
+                    datetime.now().isoformat(timespec="seconds"), model_name, prompt, hit, cand, thoughts,
+                    0, total, cand, f"{cost:.6f}", input_price, output_price, int(known),
+                    self.account_label, self.key_fp, self.run_hash, self.app_mode,
+                    ",".join(str(int(rid)) for rid in recipe_ids), int(self.dry_run), self.run_ts,
+                ])
+        except OSError:
+            pass
+        self._record_hub_usage(
+            model_name=model_name,
+            prompt=prompt,
+            cached=hit,
+            cand=cand,
+            thoughts=thoughts,
+            tool=0,
+            total=total,
+            billed_output=cand,
+            cost=cost,
+            pricing_known=known,
+            pricing_source=pricing["pricing_source"],
+            pricing_valid_until=pricing["pricing_valid_until"],
+            recipe_ids=recipe_ids,
+            batch_no=batch_no,
+            elapsed_seconds=elapsed_seconds,
+            http_status=200,
+            error_code=None,
+            response_received=True,
+            status="ok",
+            attempt_id=attempt_id,
+            provider="deepseek",
+            pricing_period=pricing["pricing_period"],
+            prompt_cache_hit_tokens=hit,
+            prompt_cache_miss_tokens=miss,
+        )
+        return cost
+
 
 SESSION_TRACKER = SessionCostTracker()
 
@@ -1551,11 +1670,19 @@ def parse_rewrite_ids(raw: str) -> list[int]:
     return result
 
 
-def generate_run_hash(prompt_text: str, model: str, target_servings: int) -> str:
+def generate_run_hash(
+    prompt_text: str,
+    model: str,
+    target_servings: Any,
+    provider: str = "gemini",
+) -> str:
+    prov = (provider or "gemini").strip().lower()
     raw = (
         f"{prompt_text}|{model}|{target_servings}|{APP_MODE}|{TARGET_LOCALE}|{THINKING_LEVEL}|"
         f"{UNITS_VERSION}|{SCALE_VERSION}|{CHECKS_VERSION}"
     )
+    if prov != "gemini":
+        raw += f"|provider={prov}"
     g = globals()
     skip_bakeware = bool(g.get("RESCALE_SKIP_BAKEWARE", True))
     skip_paren_qty = bool(g.get("RESCALE_SKIP_PAREN_QTY", True))
@@ -1573,6 +1700,22 @@ def generate_run_hash(prompt_text: str, model: str, target_servings: int) -> str
     if extras:
         raw += "|" + "|".join(extras)
     return hashlib.md5(raw.encode("utf-8")).hexdigest()[:8]
+
+
+def build_cache_file(
+    cache_dir: Path,
+    cache_id: str,
+    run_hash: str,
+    fingerprint: str,
+    provider: str = "gemini",
+    model: str = "",
+) -> Path:
+    """Формирует путь к файлу кэша. Для не-gemini провайдеров добавляет хвост _<provider>_<model>."""
+    prov = (provider or "gemini").strip().lower()
+    if prov == "gemini":
+        return cache_dir / f"{cache_id}_{run_hash}_{fingerprint}.json"
+    model_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", (model or "").strip()) or "default"
+    return cache_dir / f"{cache_id}_{run_hash}_{fingerprint}_{prov}_{model_slug}.json"
 
 
 def row_fingerprint(row: dict[str, Any]) -> str:
@@ -1715,6 +1858,27 @@ def fetch_adapt_rows(
                 if isinstance(r.get(k), str):
                     r[k] = normalize_unicode_spaces(r[k])
         return rows
+    finally:
+        cursor.close()
+
+
+def fetch_pilot_kbju_map(connection: mariadb.Connection, recipe_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
+    """Читает КБЖУ на порцию из recipes3 для отчёта пилота (только SELECT)."""
+    if not recipe_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in recipe_ids)
+    sql = (
+        f"SELECT id, calories_per_person, proteins_per_person, fats_per_person, "
+        f"carbohydrates_per_person, netcarbs_per_person "
+        f"FROM recipes3 WHERE id IN ({placeholders})"
+    )
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(sql, tuple(recipe_ids))
+        return {int(r["id"]): r for r in cursor.fetchall() if r.get("id") is not None}
+    except mariadb.Error as exc:
+        LOGGER.warning(f"Не удалось прочитать КБЖУ из recipes3 для пилота: {exc}")
+        return {}
     finally:
         cursor.close()
 
@@ -2970,12 +3134,16 @@ def check_wave_quota(
     ignore_quota: bool = False,
     tracker: SessionCostTracker | None = None,
     logger: logging.Logger | None = None,
+    provider: str = "gemini",
 ) -> bool:
     """Проверяет остаток месячного лимита Gemini и выводит оценку волны.
 
+    Для не-Gemini провайдеров (например deepseek) квоту Gemini не проверяет и не уменьшает.
     Возвращает True, если запуск разрешён (остаток >= оценки, или передан ignore_quota, или quota_state.json недоступен).
     """
     log = logger or LOGGER
+    if (provider or "gemini").strip().lower() != "gemini":
+        return True
     _calc = globals().get("calculate_remaining_quota_usd")
     _est_wave = globals().get("estimate_wave_cost_usd")
     if _calc is None or _est_wave is None:
@@ -3037,15 +3205,34 @@ def main() -> int:
         LOGGER.error(f"Файл промпта пуст: {SYSTEM_INSTRUCTION_FILE}")
         return 1
 
-    try:
-        api_key = os.environ["GEMINI_API_KEY"]
-        client = genai.Client(api_key=api_key)
-    except KeyError:
-        LOGGER.error("Не найден GEMINI_API_KEY.")
-        return 1
+    if LLM_PROVIDER == "deepseek":
+        try:
+            api_key = resolve_deepseek_api_key()
+            ds_client: DeepSeekClient | None = DeepSeekClient(
+                api_key=api_key,
+                model=DEEPSEEK_MODEL,
+                timeout_sec=DEEPSEEK_TIMEOUT_SEC,
+            )
+            client = None
+        except Exception as exc:
+            LOGGER.error(f"Не удалось инициализировать DeepSeek: {exc}")
+            return 1
+        thinking_label = "off"
+    else:
+        try:
+            api_key = os.environ["GEMINI_API_KEY"]
+            client = genai.Client(api_key=api_key)
+            ds_client = None
+        except KeyError:
+            LOGGER.error("Не найден GEMINI_API_KEY.")
+            return 1
+        thinking_label = THINKING_LEVEL
 
     run_hash = generate_run_hash(
-        system_prompt, GEMINI_MODEL, f"{RESCALE_TARGET_SERVINGS}/{RESCALE_ONLY_IF_MORE_THAN}/{RESCALE_MAX_DIVISOR}",
+        system_prompt,
+        ACTIVE_MODEL,
+        f"{RESCALE_TARGET_SERVINGS}/{RESCALE_ONLY_IF_MORE_THAN}/{RESCALE_MAX_DIVISOR}",
+        provider=LLM_PROVIDER,
     )
     run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     SESSION_TRACKER.set_run_context(
@@ -3055,11 +3242,13 @@ def main() -> int:
         APP_MODE,
         DRY_RUN,
         run_ts,
-        thinking_level=THINKING_LEVEL,
+        thinking_level=thinking_label,
+        provider=LLM_PROVIDER,
     )
     LOGGER.info(
-        f"Запуск | Режим: {APP_MODE.upper()} | ID: {len(rewrite_ids)} | DRY_RUN: {DRY_RUN} | "
-        f"Thinking: {THINKING_LEVEL.upper()} | Hash: {run_hash} | Checks: {CHECKS_VERSION} | "
+        f"Запуск | Режим: {APP_MODE.upper()} | Провайдер: {LLM_PROVIDER} ({ACTIVE_MODEL}) | "
+        f"ID: {len(rewrite_ids)} | DRY_RUN: {DRY_RUN} | PILOT: {PILOT_MODE} | "
+        f"Thinking: {thinking_label.upper()} | Hash: {run_hash} | Checks: {CHECKS_VERSION} | "
         f"Strict: {STRICT_REWRITE_CHECKS}"
     )
 
@@ -3071,11 +3260,15 @@ def main() -> int:
         LOGGER.error(f"Не удалось подготовить CSV-лог: {exc}")
         return 1
 
-    generation_config = types.GenerateContentConfig(
-        system_instruction=system_prompt,
-        response_mime_type="application/json",
-        response_schema=BatchRewriteResponse,
-        thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL),
+    generation_config = (
+        types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            response_mime_type="application/json",
+            response_schema=BatchRewriteResponse,
+            thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL),
+        )
+        if LLM_PROVIDER == "gemini"
+        else None
     )
 
     try:
@@ -3101,6 +3294,9 @@ def main() -> int:
     inserted_rw_ids: list[int] = []
     adapt_found_ids: list[int] = []
     adapt_processed_ids: list[int] = []
+    pilot_kbju_map: dict[int, dict[str, Any]] = {}
+    pilot_records_by_id: dict[int, dict[str, Any]] = {}
+    pilot_usage_by_id: dict[int, dict[str, Any]] = {}
 
     if APP_MODE == "adapt":
         adapt_rows = fetch_adapt_rows(
@@ -3126,9 +3322,11 @@ def main() -> int:
                 eligible_adapt_rows.append(r)
         if skipped_csv:
             append_csv_batch(CSV_LOG_FILE, skipped_csv)
+        if PILOT_MODE and adapt_found_ids:
+            pilot_kbju_map = fetch_pilot_kbju_map(connection, adapt_found_ids)
         if ADAPT_FORCE and adapt_found_ids:
             used_before_map = fetch_used_before_map(connection, adapt_found_ids)
-            if not DRY_RUN:
+            if not DRY_RUN and not PILOT_MODE:
                 try:
                     bkp_jsonl, force_meta_path, before_by_recipe = create_force_backup(
                         connection, adapt_found_ids, ADAPT_MARKET, ADAPT_LOCALE, BACKUPS_DIR, run_ts,
@@ -3148,7 +3346,7 @@ def main() -> int:
         ]
         batches = [[int(r["recipe_id"]) for r in b] for b in batches_rows]
     else:
-        if APP_MODE == "translate" and not DRY_RUN and rewrite_ids:
+        if APP_MODE == "translate" and not DRY_RUN and not PILOT_MODE and rewrite_ids:
             try:
                 bkp_jsonl, bkp_rows = create_translate_backup(
                     connection, rewrite_ids, TARGET_MARKET, TARGET_LOCALE, BACKUPS_DIR, run_ts,
@@ -3168,7 +3366,14 @@ def main() -> int:
     stop_exit_code = 0
     retry_var = "TRANSLATE_IDS" if APP_MODE == "translate" else ("ADAPT_IDS" if APP_MODE == "adapt" else "REWRITE_IDS")
     ignore_quota = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
-    if not check_wave_quota(total_recipes, GEMINI_MODEL, ignore_quota=ignore_quota, tracker=SESSION_TRACKER, logger=LOGGER):
+    if not check_wave_quota(
+        total_recipes,
+        ACTIVE_MODEL,
+        ignore_quota=ignore_quota,
+        tracker=SESSION_TRACKER,
+        logger=LOGGER,
+        provider=LLM_PROVIDER,
+    ):
         try:
             connection.close()
         except Exception:
@@ -3274,7 +3479,10 @@ def main() -> int:
                 for rid in eligible_ids:
                     fingerprint = row_fingerprint(rows_by_id[rid])
                     cache_id = f"r3_{rid}" if APP_MODE == "adapt" else str(rid)
-                    cache_file = CACHE_DIR / f"{cache_id}_{run_hash}_{fingerprint}.json"
+                    cache_file = build_cache_file(
+                        CACHE_DIR, cache_id, run_hash, fingerprint,
+                        provider=LLM_PROVIDER, model=ACTIVE_MODEL,
+                    )
 
                     if cache_file.exists():
                         try:
@@ -3305,7 +3513,7 @@ def main() -> int:
 
                 if api_requests:
                     api_called = True
-                    LOGGER.info(f"[API] Запрашиваем у Gemini ID: {api_requests}")
+                    LOGGER.info(f"[API] Запрашиваем у {LLM_PROVIDER} ({ACTIVE_MODEL}) ID: {api_requests}")
                     ordered_rows_for_ai = [rows_by_id[rid] for rid in api_requests]
 
                     protected: dict[int, dict] = {}
@@ -3365,11 +3573,16 @@ def main() -> int:
 
                         def _timed_generate(pt: str):
                             t0 = time.monotonic()
-                            resp = client.models.generate_content(
-                                model=GEMINI_MODEL,
-                                contents=pt,
-                                config=generation_config,
-                            )
+                            if LLM_PROVIDER == "deepseek":
+                                assert ds_client is not None
+                                resp = ds_client.generate(system_prompt, pt, model=ACTIVE_MODEL)
+                            else:
+                                assert client is not None
+                                resp = client.models.generate_content(
+                                    model=GEMINI_MODEL,
+                                    contents=pt,
+                                    config=generation_config,
+                                )
                             call_elapsed_by_resp[id(resp)] = time.monotonic() - t0
                             return resp
 
@@ -3382,7 +3595,7 @@ def main() -> int:
                             split_on_fail=API_SPLIT_ON_FAIL,
                             tracker=SESSION_TRACKER,
                             batch_no=batch_number,
-                            model_name=GEMINI_MODEL,
+                            model_name=ACTIVE_MODEL,
                         )
 
                         valid_results: list[RewrittenRecipe] = []
@@ -3390,11 +3603,44 @@ def main() -> int:
                             if response is None:
                                 api_failed = True
                                 failed_ids.extend([rid for rid in req_ids if rid not in failed_ids])
+                                if PILOT_MODE:
+                                    for rid in req_ids:
+                                        pilot_records_by_id.setdefault(rid, build_pilot_record(
+                                            recipe_id=rid,
+                                            provider=LLM_PROVIDER,
+                                            model=ACTIVE_MODEL,
+                                            accepted=False,
+                                            reject_reason="api_error",
+                                            db_row=pilot_kbju_map.get(rid),
+                                        ))
                                 continue
 
+                            ds_usage = getattr(response, "deepseek_usage", None)
                             usage = getattr(response, "usage_metadata", None)
                             resp_attempt_id = SESSION_TRACKER.pop_response_attempt(response)
-                            if usage:
+                            if ds_usage is not None:
+                                batch_api_cost = SESSION_TRACKER.add_deepseek_usage(
+                                    ds_usage,
+                                    ACTIVE_MODEL,
+                                    recipe_ids=req_ids,
+                                    batch_no=batch_number,
+                                    elapsed_seconds=call_elapsed_by_resp.get(id(response)),
+                                    attempt_id=resp_attempt_id,
+                                )
+                                LOGGER.info(
+                                    f"Tokens: {ds_usage.total_tokens} | Стоимость API: ${batch_api_cost:.6f}"
+                                )
+                                if PILOT_MODE and req_ids:
+                                    n_req = len(req_ids)
+                                    for rid in req_ids:
+                                        pilot_usage_by_id[rid] = {
+                                            "input_tokens": round(ds_usage.prompt_tokens / n_req),
+                                            "cached_tokens": round(ds_usage.prompt_cache_hit_tokens / n_req),
+                                            "output_tokens": round(ds_usage.completion_tokens / n_req),
+                                            "total_tokens": round(ds_usage.total_tokens / n_req),
+                                            "cost_usd": round(batch_api_cost / n_req, 6),
+                                        }
+                            elif usage:
                                 batch_api_cost = SESSION_TRACKER.add_usage(
                                     usage,
                                     GEMINI_MODEL,
@@ -3406,11 +3652,25 @@ def main() -> int:
                                 LOGGER.info(
                                     f"Tokens: {usage.total_token_count} | Стоимость API: ${batch_api_cost:.6f}"
                                 )
+                                if PILOT_MODE and req_ids:
+                                    n_req = len(req_ids)
+                                    in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
+                                    ca_t = int(getattr(usage, "cached_content_token_count", 0) or 0)
+                                    tot_t = int(getattr(usage, "total_token_count", 0) or 0)
+                                    out_t = max(0, tot_t - in_t)
+                                    for rid in req_ids:
+                                        pilot_usage_by_id[rid] = {
+                                            "input_tokens": round(in_t / n_req),
+                                            "cached_tokens": round(ca_t / n_req),
+                                            "output_tokens": round(out_t / n_req),
+                                            "total_tokens": round(tot_t / n_req),
+                                            "cost_usd": round(batch_api_cost / n_req, 6),
+                                        }
                             elif resp_attempt_id:
-                                _fallback_pricing = get_model_pricing(GEMINI_MODEL, logger=LOGGER)
+                                _fallback_pricing = get_model_pricing(ACTIVE_MODEL, logger=LOGGER)
                                 _fallback_known = bool(_fallback_pricing["pricing_known"])
                                 SESSION_TRACKER._record_hub_usage(
-                                    model_name=GEMINI_MODEL,
+                                    model_name=ACTIVE_MODEL,
                                     prompt=0,
                                     cached=0,
                                     cand=0,
@@ -3448,7 +3708,24 @@ def main() -> int:
                                 LOGGER.error(
                                     f"Несовпадение ID: ожидалось {expected_ids}, получено {returned_ids}"
                                 )
-                                failed_ids.extend(expected_ids - returned_ids)
+                                missing_ret = expected_ids - returned_ids
+                                failed_ids.extend(missing_ret)
+                                if PILOT_MODE:
+                                    for m_rid in missing_ret:
+                                        pu = pilot_usage_by_id.get(m_rid, {})
+                                        pilot_records_by_id[m_rid] = build_pilot_record(
+                                            recipe_id=m_rid,
+                                            provider=LLM_PROVIDER,
+                                            model=ACTIVE_MODEL,
+                                            accepted=False,
+                                            reject_reason="id_mismatch",
+                                            input_tokens=pu.get("input_tokens", 0),
+                                            cached_tokens=pu.get("cached_tokens", 0),
+                                            output_tokens=pu.get("output_tokens", 0),
+                                            total_tokens=pu.get("total_tokens", 0),
+                                            cost_usd=pu.get("cost_usd", 0.0),
+                                            db_row=pilot_kbju_map.get(m_rid),
+                                        )
 
                             seen_ids: set[int] = set()
                             uniq = []
@@ -3493,6 +3770,25 @@ def main() -> int:
                                             )
                                             failed_ids.append(item.rewrite_row_id)
                                             SESSION_TRACKER.rejected_items += 1
+                                            if PILOT_MODE:
+                                                pu = pilot_usage_by_id.get(item.rewrite_row_id, {})
+                                                pilot_records_by_id[item.rewrite_row_id] = build_pilot_record(
+                                                    recipe_id=item.rewrite_row_id,
+                                                    provider=LLM_PROVIDER,
+                                                    model=ACTIVE_MODEL,
+                                                    accepted=False,
+                                                    reject_reason=f"strict_check:hard={hard};refs={hard_refs}",
+                                                    input_tokens=pu.get("input_tokens", 0),
+                                                    cached_tokens=pu.get("cached_tokens", 0),
+                                                    output_tokens=pu.get("output_tokens", 0),
+                                                    total_tokens=pu.get("total_tokens", 0),
+                                                    cost_usd=pu.get("cost_usd", 0.0),
+                                                    dish_name=item.dish_name,
+                                                    ingredients_list=item.ingredients_list,
+                                                    cooking_instructions=item.cooking_instructions,
+                                                    servings=item.servings,
+                                                    db_row=pilot_kbju_map.get(item.rewrite_row_id),
+                                                )
                                             continue
 
                                 if APP_MODE == "translate":
@@ -3540,7 +3836,10 @@ def main() -> int:
                     for item in valid_results:
                         fingerprint = row_fingerprint(rows_by_id[item.rewrite_row_id])
                         cache_id = f"r3_{item.rewrite_row_id}" if APP_MODE == "adapt" else str(item.rewrite_row_id)
-                        cache_file = CACHE_DIR / f"{cache_id}_{run_hash}_{fingerprint}.json"
+                        cache_file = build_cache_file(
+                            CACHE_DIR, cache_id, run_hash, fingerprint,
+                            provider=LLM_PROVIDER, model=ACTIVE_MODEL,
+                        )
                         cache_file.write_text(item.model_dump_json(), encoding="utf-8")
                         result_by_id[item.rewrite_row_id] = item
 
@@ -3556,10 +3855,31 @@ def main() -> int:
 
                     LOGGER.info(f"[{source_tag}] ID {rid} | Порции: {src_servings} -> {rewritten.servings}")
 
-                    if not DRY_RUN:
+                    if PILOT_MODE:
+                        pu = pilot_usage_by_id.get(rid, {}) if rid not in cache_hits else {}
+                        pilot_records_by_id[rid] = build_pilot_record(
+                            recipe_id=rid,
+                            provider=LLM_PROVIDER,
+                            model=ACTIVE_MODEL,
+                            accepted=True,
+                            reject_reason="",
+                            input_tokens=pu.get("input_tokens", 0),
+                            cached_tokens=pu.get("cached_tokens", 0),
+                            output_tokens=pu.get("output_tokens", 0),
+                            total_tokens=pu.get("total_tokens", 0),
+                            cost_usd=pu.get("cost_usd", 0.0),
+                            from_cache=(rid in cache_hits),
+                            dish_name=rewritten.dish_name,
+                            ingredients_list=rewritten.ingredients_list,
+                            cooking_instructions=rewritten.cooking_instructions,
+                            servings=rewritten.servings,
+                            db_row=pilot_kbju_map.get(rid),
+                        )
+
+                    if not DRY_RUN and not PILOT_MODE:
                         if APP_MODE == "adapt":
                             saved_id, save_status = save_adapted_recipe(
-                                connection, rows_by_id[rid], rewritten, GEMINI_MODEL,
+                                connection, rows_by_id[rid], rewritten, ACTIVE_MODEL,
                                 ADAPT_MARKET, ADAPT_LOCALE, ADAPT_STATUS,
                                 force=ADAPT_FORCE, keep_dish_name=FORCE_KEEP_DISH_NAME,
                             )
@@ -3574,7 +3894,7 @@ def main() -> int:
                                 skipped_exists_ids.append(int(rows_by_id[rid]["recipe_id"]))
                         else:
                             saved_id = save_rewritten_recipe(
-                                connection, int(rows_by_id[rid]["rewrite_row_id"]), rewritten, GEMINI_MODEL,
+                                connection, int(rows_by_id[rid]["rewrite_row_id"]), rewritten, ACTIVE_MODEL,
                             )
                             save_status = "OK"
                             if saved_id:
@@ -3609,7 +3929,7 @@ def main() -> int:
 
                     csv_buffer.append((rows_by_id[rid], rewritten, saved_id, save_status))
 
-                if not DRY_RUN:
+                if not DRY_RUN and not PILOT_MODE:
                     total_saved_ids += commit_batch_with_ids(connection, ids_out_file, batch_saved_ids)
 
                 try:
@@ -3625,7 +3945,7 @@ def main() -> int:
                 failed_ids.extend(
                     [rid for rid in eligible_ids if rid not in result_by_id and rid not in failed_ids]
                 )
-                if not DRY_RUN:
+                if not DRY_RUN and not PILOT_MODE:
                     connection.rollback()
 
             LOGGER.info(
@@ -3674,7 +3994,7 @@ def main() -> int:
 
     except KeyboardInterrupt:
         LOGGER.warning("Прервано пользователем.")
-        if not DRY_RUN:
+        if not DRY_RUN and not PILOT_MODE:
             try:
                 connection.rollback()
             except Exception:
@@ -3706,9 +4026,39 @@ def main() -> int:
         else:
             LOGGER.info("=== РАСХОДЫ НА API (СЕАНС) ===")
             LOGGER.info("Все данные взяты из кэша. Запросов к API не было. Потрачено: $0.0000 USD")
-        if not DRY_RUN and total_saved_ids > 0:
+        if not DRY_RUN and not PILOT_MODE and total_saved_ids > 0:
             LOGGER.info(f"Файл ID для cost-nutrients: {ids_out_file} ({total_saved_ids} ID)")
-        if APP_MODE == "adapt" and ADAPT_FORCE and not DRY_RUN and force_meta_path is not None:
+        if PILOT_MODE:
+            for m_rid in invalid_servings_ids:
+                pilot_records_by_id.setdefault(m_rid, build_pilot_record(
+                    recipe_id=m_rid, provider=LLM_PROVIDER, model=ACTIVE_MODEL,
+                    accepted=False, reject_reason="no_serves", db_row=pilot_kbju_map.get(m_rid),
+                ))
+            for m_rid in manual_ids:
+                pilot_records_by_id.setdefault(m_rid, build_pilot_record(
+                    recipe_id=m_rid, provider=LLM_PROVIDER, model=ACTIVE_MODEL,
+                    accepted=False, reject_reason="multi_variant", db_row=pilot_kbju_map.get(m_rid),
+                ))
+            for m_rid in missing_qty_ids:
+                pilot_records_by_id.setdefault(m_rid, build_pilot_record(
+                    recipe_id=m_rid, provider=LLM_PROVIDER, model=ACTIVE_MODEL,
+                    accepted=False, reject_reason="no_quantities", db_row=pilot_kbju_map.get(m_rid),
+                ))
+            for m_rid in recipe_ref_ids:
+                pilot_records_by_id.setdefault(m_rid, build_pilot_record(
+                    recipe_id=m_rid, provider=LLM_PROVIDER, model=ACTIVE_MODEL,
+                    accepted=False, reject_reason="recipe_ref", db_row=pilot_kbju_map.get(m_rid),
+                ))
+            for m_rid in missing_in_db:
+                pilot_records_by_id.setdefault(m_rid, build_pilot_record(
+                    recipe_id=m_rid, provider=LLM_PROVIDER, model=ACTIVE_MODEL,
+                    accepted=False, reject_reason="missing_in_db",
+                ))
+            pilot_dir = Path(PILOT_DIR_RAW) if PILOT_DIR_RAW else (BASE_DIR / "logs" / "pilot" / run_ts)
+            ordered_pilot = [pilot_records_by_id[k] for k in sorted(pilot_records_by_id)]
+            prov_dir, csv_path = write_pilot_outputs(pilot_dir, LLM_PROVIDER, ordered_pilot)
+            LOGGER.info(f"Пилот сохранён: {prov_dir} и {csv_path} ({len(ordered_pilot)} записей)")
+        if APP_MODE == "adapt" and ADAPT_FORCE and not DRY_RUN and not PILOT_MODE and force_meta_path is not None:
             update_force_backup_meta(force_meta_path, touched_rw_ids, inserted_rw_ids)
         if APP_MODE == "adapt" and ADAPT_FORCE:
             skipped_for_report = summarize_adapt_unprocessed(

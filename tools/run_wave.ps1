@@ -23,7 +23,10 @@ param(
     [ValidateSet("", "draft", "active")]
     [string]$Status = "",
     [switch]$Yes,
-    [switch]$IgnoreQuota
+    [switch]$IgnoreQuota,
+    [ValidateSet("gemini", "deepseek")]
+    [string]$Provider = "gemini",
+    [switch]$Pilot
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,7 +41,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $helper = Join-Path $PSScriptRoot "wave_helper.py"
 $excludeFile = Join-Path $repoRoot "wave_exclude.txt"
 
-$prepArgs = @($helper, "prepare", "--mode", $Mode, "--exclude-file", $excludeFile)
+$prepArgs = @($helper, "prepare", "--mode", $Mode, "--exclude-file", $excludeFile, "--provider", $Provider)
 if ($Locale)  { $prepArgs += @("--locale", $Locale) }
 if ($Status)  { $prepArgs += @("--status", $Status) }
 if ($Ids)     { $prepArgs += @("--ids", $Ids) }
@@ -49,19 +52,20 @@ if ($Live)    { $prepArgs += "--live" }
 if ($Exclude) { $prepArgs += @("--exclude", $Exclude) }
 if ($Scale -gt 0) { $prepArgs += @("--scale", "$Scale") }
 if ($IgnoreQuota) { $prepArgs += "--ignore-quota" }
+if ($Pilot) { $prepArgs += "--pilot" }
 
 $prepJson = python @prepArgs
 if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить параметры волны." }
 $prep = $prepJson | ConvertFrom-Json
 
-$modeText = if ($Live) { "LIVE" } else { "DRY_RUN" }
+$modeText = if ($Pilot) { "PILOT" } elseif ($Live) { "LIVE" } else { "DRY_RUN" }
 $idCount = if ($prep.ids.Count -gt 0) { "$($prep.ids.Count) ID" } else { "limit=$($prep.env.ADAPT_LIMIT)" }
 $exclText = if ($prep.exclude.Count -gt 0) { ($prep.exclude -join ",") } else { "-" }
 if ($Mode -eq "translate") {
-    Write-Host "Волна [translate]: $modeText | locale=$Locale | status=$($prep.env.TRANSLATE_STATUS) | $idCount (recipe_rewrite.id en_US) | exclude=$exclText"
+    Write-Host "Волна [translate]: $modeText | provider=$Provider | locale=$Locale | status=$($prep.env.TRANSLATE_STATUS) | $idCount (recipe_rewrite.id en_US) | exclude=$exclText"
 } else {
     $scaleText = if ($Scale -gt 0) { "$Scale" } else { "default" }
-    Write-Host "Волна: $modeText | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
+    Write-Host "Волна: $modeText | provider=$Provider | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
 }
 
 $wavesRoot = Join-Path $repoRoot "logs\waves"

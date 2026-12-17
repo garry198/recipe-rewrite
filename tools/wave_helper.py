@@ -20,6 +20,7 @@ import yaml
 VALID_MODES = ("adapt", "translate")
 VALID_TRANSLATE_LOCALES = ("fr_FR", "de_DE")
 VALID_TRANSLATE_STATUSES = ("draft", "active")
+VALID_PROVIDERS = ("gemini", "deepseek")
 _DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -87,10 +88,15 @@ def build_wave_env(
     status: str = "",
     repo_root: Path | None = None,
     ignore_quota: bool = False,
+    provider: str = "gemini",
+    pilot: bool = False,
 ) -> dict[str, str]:
     mode_norm = (mode or "adapt").strip().lower()
     if mode_norm not in VALID_MODES:
         raise ValueError(f"Недопустимый режим {mode!r}. Допустимо: {', '.join(VALID_MODES)}")
+    provider_norm = (provider or "gemini").strip().lower()
+    if provider_norm not in VALID_PROVIDERS:
+        raise ValueError(f"Недопустимый провайдер {provider!r}. Допустимо: {', '.join(VALID_PROVIDERS)}")
 
     if mode_norm == "translate":
         if not locale:
@@ -108,6 +114,7 @@ def build_wave_env(
         env_tr = {
             "APP_MODE": "translate",
             "DRY_RUN": "0" if live else "1",
+            "LLM_PROVIDER": provider_norm,
             "TRANSLATE_IDS": ",".join(str(x) for x in filtered_ids),
             "TARGET_LOCALE": meta["locale"],
             "TARGET_LANG": meta["lang"].lower(),
@@ -119,17 +126,22 @@ def build_wave_env(
         }
         if ignore_quota:
             env_tr["WAVE_IGNORE_QUOTA"] = "1"
+        if pilot:
+            env_tr["PILOT_MODE"] = "1"
         return env_tr
 
     env: dict[str, str] = {
         "APP_MODE": "adapt",
         "DRY_RUN": "0" if live else "1",
+        "LLM_PROVIDER": provider_norm,
         "ADAPT_FORCE": "1" if force else "0",
         "ADAPT_IDS": ",".join(str(x) for x in ids),
         "ADAPT_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
     }
     if ignore_quota:
         env["WAVE_IGNORE_QUOTA"] = "1"
+    if pilot:
+        env["PILOT_MODE"] = "1"
     if limit > 0:
         env["ADAPT_LIMIT"] = str(limit)
     elif ids:
@@ -140,14 +152,17 @@ def build_wave_env(
 
 
 def wave_signature(env: dict[str, str]) -> str:
+    prov = env.get("LLM_PROVIDER", "gemini")
+    pilot = env.get("PILOT_MODE", "0")
     if env.get("APP_MODE") == "translate":
         raw = (
-            f"mode=translate|locale={env.get('TARGET_LOCALE', '')}|"
+            f"mode=translate|provider={prov}|pilot={pilot}|locale={env.get('TARGET_LOCALE', '')}|"
             f"status={env.get('TRANSLATE_STATUS', 'draft')}|"
             f"ids={env.get('TRANSLATE_IDS', '')}"
         )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
     raw = (
+        f"provider={prov}|pilot={pilot}|"
         f"ids={env.get('ADAPT_IDS', '')}|limit={env.get('ADAPT_LIMIT', '')}|"
         f"force={env.get('ADAPT_FORCE', '0')}|scale={env.get('RESCALE_TARGET_SERVINGS', '')}|"
         f"exclude={env.get('ADAPT_EXCLUDE_IDS', '')}"
@@ -242,7 +257,10 @@ def write_wave_summary(
         "",
         "## Параметры запуска",
         f"- Режим: **{mode_label}** (`APP_MODE={app_mode}`)",
+        f"- Провайдер: `{env.get('LLM_PROVIDER', 'gemini')}`",
     ]
+    if env.get("PILOT_MODE") == "1":
+        lines.append("- Пилот (`PILOT_MODE`): `1` (без записи в БД)")
     if app_mode == "translate":
         lines.extend([
             f"- Целевая локаль: `{env.get('TARGET_LOCALE', '')}` (`market={env.get('TARGET_MARKET', '')}`, `currency={env.get('TARGET_CURRENCY', '')}`)",
@@ -357,6 +375,8 @@ def main() -> int:
     p_prep.add_argument("--exclude", default="")
     p_prep.add_argument("--scale", type=int, default=0)
     p_prep.add_argument("--ignore-quota", action="store_true")
+    p_prep.add_argument("--provider", default="gemini", choices=VALID_PROVIDERS)
+    p_prep.add_argument("--pilot", action="store_true")
 
     p_sum = sub.add_parser("summarize")
     p_sum.add_argument("--summary", type=Path, required=True)
@@ -389,6 +409,8 @@ def main() -> int:
                 locale=args.locale,
                 status=args.status,
                 ignore_quota=args.ignore_quota,
+                provider=args.provider,
+                pilot=args.pilot,
             )
         except ValueError as exc:
             print(f"Ошибка параметров волны: {exc}", file=sys.stderr)
