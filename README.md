@@ -1,9 +1,9 @@
 # recipe-rewrite
 
-Рерайт английских keto/low-carb рецептов (Gemini Flash) + перевод (сейчас FR, планируется DE)
+Рерайт английских keto/low-carb рецептов через Gemini Flash или DeepSeek Flash + перевод
 с локальными мерами. Источник и приёмник — MariaDB (`recipes3` → `recipe_rewrite`).
 
-- `rewr-transl.py` — основной скрипт (режимы `APP_MODE=rewrite|translate`)
+- `rewr-transl.py` — основной скрипт (режимы `APP_MODE=adapt|translate`)
 - `checks.py` — проверки результата (версия `CHECKS_VERSION` входит в хэш кэша)
 - `prompts/` — системные инструкции (версия в имени файла)
 - `tests/test_regressions.py` — регрессии на реальных логах, без БД и API
@@ -15,6 +15,12 @@
 Репозиторий: https://github.com/garry198/recipe-rewrite (приватный)
 
 ## Запуск
+
+Для рерайта `adapt` выбирайте провайдера при запуске волны через
+`-Provider gemini` или `-Provider deepseek`. Без параметра используется Gemini.
+Порядок запуска с подтверждённым списком `recipes3.id` описан в
+[состоянии проекта](docs/STATE.md#выбор-провайдера-для-адаптации).
+
 ```powershell
 python -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install mariadb python-dotenv google-genai pydantic
