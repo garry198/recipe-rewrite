@@ -1,0 +1,60 @@
+﻿diff --git a/docs/STATE.md b/docs/STATE.md
+index c62ed5c..d6aeb83 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -38,6 +38,7 @@
+ - r19 — перевод книги (`fr_FR`/`de_DE`): `normalize_dish_name` с полными правилами только для `en_US`, `-Mode translate` в `tools/run_wave.ps1`, компактный бэкап + `tools/rollback_translate.py`, предпроверка `tools/translate_preflight.py` (**слита** в `main`)
+ - r20 — перевод: 23 новых `cup_grams` в `de_DE.yaml`/`fr_FR.yaml` и двухпроходный поиск продукта после запятой/скобок (в `worker/r20`)
+ - r33 — `tools/run_wave.ps1`: вызовы Python строго из venv (`-PythonExe`, по умолчанию `C:\kdp\shared\.venv\Scripts\python.exe`, явная ошибка при отсутствии) и параметр `-IdsOut <путь>` (UTF-8 без BOM, печать `Файл ID для cost-nutrients: <путь>`, в dry-run пустой файл)
++- r34 — починены 3 падавших набора тестов (`test_hub_ledger.py`: добавлено поле `provider` в `REQUIRED_FIELDS`; `test_deepseek_pilot.py`: регистрация модуля в `sys.modules` до `exec_module`; `test_translate_wave.py`: обновлена проверка охраны `create_translate_backup` с `not PILOT_MODE`)
+ - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+ - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
+ 
+diff --git a/tests/test_deepseek_pilot.py b/tests/test_deepseek_pilot.py
+index 548d1f8..ea4d53a 100644
+--- a/tests/test_deepseek_pilot.py
++++ b/tests/test_deepseek_pilot.py
+@@ -38,6 +38,7 @@ def _load_rewr_transl():
+     spec = importlib.util.spec_from_file_location("rewr_transl_mod", HERE / "rewr-transl.py")
+     assert spec is not None and spec.loader is not None
+     mod = importlib.util.module_from_spec(spec)
++    sys.modules[spec.name] = mod
+     spec.loader.exec_module(mod)
+     return mod
+ 
+diff --git a/tests/test_hub_ledger.py b/tests/test_hub_ledger.py
+index cf7b2ab..712f2eb 100644
+--- a/tests/test_hub_ledger.py
++++ b/tests/test_hub_ledger.py
+@@ -51,6 +51,7 @@ REQUIRED_FIELDS = {
+     "timestamp",
+     "run_id",
+     "consumer",
++    "provider",
+     "stage",
+     "batch_no",
+     "model",
+@@ -251,6 +252,8 @@ class TestHubUsageLedger(unittest.TestCase):
+             self.assertEqual(ts.utcoffset().total_seconds(), 0)
+             self.assertEqual(ev["run_id"], "20261206_120000")
+             self.assertEqual(ev["consumer"], "rewrite")
++            self.assertIsInstance(ev["provider"], str)
++            self.assertEqual(ev["provider"], "gemini")
+             self.assertEqual(ev["stage"], "rewrite/translate")
+             self.assertEqual(ev["batch_no"], 3)
+             self.assertEqual(ev["model"], "gemini-3.8-flash")
+diff --git a/tests/test_translate_wave.py b/tests/test_translate_wave.py
+index f329c5d..b7016c9 100644
+--- a/tests/test_translate_wave.py
++++ b/tests/test_translate_wave.py
+@@ -194,8 +194,8 @@ with tempfile.TemporaryDirectory() as tmp:
+ # 3. Проверка в rewr-transl.py: ids_out_file с локалью и бэкап только при not DRY_RUN
+ check("rewr-transl.py formats ids_out_file with TARGET_LOCALE for translate",
+       'rewrite_ids_translate_{TARGET_LOCALE}_{run_ts}.txt' in src)
+-check("rewr-transl.py guards create_translate_backup with not DRY_RUN",
+-      'if APP_MODE == "translate" and not DRY_RUN and rewrite_ids:' in src)
++check("rewr-transl.py guards create_translate_backup with not DRY_RUN and not PILOT_MODE",
++      'if APP_MODE == "translate" and not DRY_RUN and not PILOT_MODE and rewrite_ids:' in src)
+ 
+ # 4. r25.3: наличие и подключение новых промптов DE v1_1 / FR v5 и присутствие трёх правил
+ import yaml

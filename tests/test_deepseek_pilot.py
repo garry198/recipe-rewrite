@@ -38,6 +38,7 @@ def _load_rewr_transl():
     spec = importlib.util.spec_from_file_location("rewr_transl_mod", HERE / "rewr-transl.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 

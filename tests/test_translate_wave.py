@@ -194,8 +194,8 @@ with tempfile.TemporaryDirectory() as tmp:
 # 3. Проверка в rewr-transl.py: ids_out_file с локалью и бэкап только при not DRY_RUN
 check("rewr-transl.py formats ids_out_file with TARGET_LOCALE for translate",
       'rewrite_ids_translate_{TARGET_LOCALE}_{run_ts}.txt' in src)
-check("rewr-transl.py guards create_translate_backup with not DRY_RUN",
-      'if APP_MODE == "translate" and not DRY_RUN and rewrite_ids:' in src)
+check("rewr-transl.py guards create_translate_backup with not DRY_RUN and not PILOT_MODE",
+      'if APP_MODE == "translate" and not DRY_RUN and not PILOT_MODE and rewrite_ids:' in src)
 
 # 4. r25.3: наличие и подключение новых промптов DE v1_1 / FR v5 и присутствие трёх правил
 import yaml

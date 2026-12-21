@@ -51,6 +51,7 @@ REQUIRED_FIELDS = {
     "timestamp",
     "run_id",
     "consumer",
+    "provider",
     "stage",
     "batch_no",
     "model",
@@ -251,6 +252,8 @@ class TestHubUsageLedger(unittest.TestCase):
             self.assertEqual(ts.utcoffset().total_seconds(), 0)
             self.assertEqual(ev["run_id"], "20261206_120000")
             self.assertEqual(ev["consumer"], "rewrite")
+            self.assertIsInstance(ev["provider"], str)
+            self.assertEqual(ev["provider"], "gemini")
             self.assertEqual(ev["stage"], "rewrite/translate")
             self.assertEqual(ev["batch_no"], 3)
             self.assertEqual(ev["model"], "gemini-3.8-flash")
