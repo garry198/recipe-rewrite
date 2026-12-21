@@ -1,0 +1,150 @@
+﻿diff --git a/docs/STATE.md b/docs/STATE.md
+index eacdda0..c62ed5c 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -37,6 +37,7 @@
+ - r18 — нормализация названия блюда при записи в БД (`tools/name_normalize.py`, `locales/dish_name.yaml`: `Low-Carb`, Title Case для ALL CAPS, малые слова, аббревиатуры) без смены версий кэша (**слита** в `main`)
+ - r19 — перевод книги (`fr_FR`/`de_DE`): `normalize_dish_name` с полными правилами только для `en_US`, `-Mode translate` в `tools/run_wave.ps1`, компактный бэкап + `tools/rollback_translate.py`, предпроверка `tools/translate_preflight.py` (**слита** в `main`)
+ - r20 — перевод: 23 новых `cup_grams` в `de_DE.yaml`/`fr_FR.yaml` и двухпроходный поиск продукта после запятой/скобок (в `worker/r20`)
++- r33 — `tools/run_wave.ps1`: вызовы Python строго из venv (`-PythonExe`, по умолчанию `C:\kdp\shared\.venv\Scripts\python.exe`, явная ошибка при отсутствии) и параметр `-IdsOut <путь>` (UTF-8 без BOM, печать `Файл ID для cost-nutrients: <путь>`, в dry-run пустой файл)
+ - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+ - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
+ 
+diff --git a/tools/run_wave.ps1 b/tools/run_wave.ps1
+index 52cbcb1..4b313d6 100644
+--- a/tools/run_wave.ps1
++++ b/tools/run_wave.ps1
+@@ -26,7 +26,9 @@ param(
+     [switch]$IgnoreQuota,
+     [ValidateSet("gemini", "deepseek")]
+     [string]$Provider = "gemini",
+-    [switch]$Pilot
++    [switch]$Pilot,
++    [string]$IdsOut = "",
++    [string]$PythonExe = "C:\kdp\shared\.venv\Scripts\python.exe"
+ )
+ 
+ $ErrorActionPreference = "Stop"
+@@ -37,6 +39,10 @@ if ($Mode -eq "translate" -and -not $Locale) {
+     throw "Для -Mode translate обязателен параметр -Locale (fr_FR или de_DE)."
+ }
+ 
++if (-not $PythonExe -or -not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
++    throw "Python из venv не найден: $PythonExe. Проверьте путь к виртуальному окружению (по умолчанию C:\kdp\shared\.venv\Scripts\python.exe)."
++}
++
+ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+ $helper = Join-Path $PSScriptRoot "wave_helper.py"
+ $excludeFile = Join-Path $repoRoot "wave_exclude.txt"
+@@ -54,7 +60,7 @@ if ($Scale -gt 0) { $prepArgs += @("--scale", "$Scale") }
+ if ($IgnoreQuota) { $prepArgs += "--ignore-quota" }
+ if ($Pilot) { $prepArgs += "--pilot" }
+ 
+-$prepJson = python @prepArgs
++$prepJson = & $pythonExe @prepArgs
+ if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить параметры волны." }
+ $prep = $prepJson | ConvertFrom-Json
+ 
+@@ -106,13 +112,14 @@ foreach ($extraK in @("CONSOLE_VERBOSE", "LOG_FILE")) {
+ [Environment]::SetEnvironmentVariable("LOG_FILE", "", "Process")
+ 
+ $exitCode = 0
++$runStartedUtc = (Get-Date).ToUniversalTime()
+ try {
+     $prevEAP = $ErrorActionPreference
+     $ErrorActionPreference = "Continue"
+     Push-Location $repoRoot
+     try {
+         if (Test-Path $runLog) { Remove-Item $runLog -Force }
+-        python -u rewr-transl.py 2>&1 | ForEach-Object {
++        & $pythonExe -u rewr-transl.py 2>&1 | ForEach-Object {
+             $line = $_.ToString()
+             $line | Out-File -FilePath $runLog -Append -Encoding utf8
+             if ($line -match "\| ERROR \|" -or $line -match "Прогресс:\s*\d+/\d+\s+рецептов" -or $line -match "Остановка волны:" -or $line -match "Остаток лимита Gemini:" -or $line -match "Достигнут месячный лимит Gemini" -or $line -match "\| WARNING \|.*(quota_state|IgnoreQuota|WAVE_IGNORE_QUOTA)") {
+@@ -134,13 +141,73 @@ if (-not $Live -and $exitCode -eq 0) {
+     Set-Content -Path $dryMarker -Value $ts -Encoding utf8
+ }
+ 
++if ($IdsOut) {
++    $idsOutFull = if ([System.IO.Path]::IsPathRooted($IdsOut)) {
++        [System.IO.Path]::GetFullPath($IdsOut)
++    } else {
++        [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $IdsOut))
++    }
++    $idsOutParent = Split-Path -Parent $idsOutFull
++    if ($idsOutParent -and -not (Test-Path -LiteralPath $idsOutParent)) {
++        New-Item -ItemType Directory -Force -Path $idsOutParent | Out-Null
++    }
++    $idsToWrite = @()
++    if ($Live -and (-not $Pilot)) {
++        $srcIdsPath = ""
++        if (Test-Path -LiteralPath $runLog) {
++            $logLines = Get-Content -LiteralPath $runLog -Encoding UTF8 -ErrorAction SilentlyContinue
++            foreach ($ln in $logLines) {
++                if ($ln -match "Файл ID для cost-nutrients:\s*(.+?)(?:\s*\(\d+\s*ID\))?\s*$") {
++                    $candidate = $Matches[1].Trim()
++                    if ($candidate) {
++                        $srcIdsPath = if ([System.IO.Path]::IsPathRooted($candidate)) {
++                            $candidate
++                        } else {
++                            Join-Path $repoRoot $candidate
++                        }
++                    }
++                }
++            }
++        }
++        if (-not $srcIdsPath -or -not (Test-Path -LiteralPath $srcIdsPath -PathType Leaf)) {
++            $logsDir = Join-Path $repoRoot "logs"
++            if (Test-Path -LiteralPath $logsDir -PathType Container) {
++                $pattern = if ($Mode -eq "translate") {
++                    "rewrite_ids_translate_${Locale}_*.txt"
++                } else {
++                    "rewrite_ids_adapt_*.txt"
++                }
++                $newest = Get-ChildItem -LiteralPath $logsDir -Filter $pattern -File -ErrorAction SilentlyContinue |
++                    Where-Object { $_.LastWriteTimeUtc -ge $runStartedUtc } |
++                    Sort-Object LastWriteTimeUtc -Descending |
++                    Select-Object -First 1
++                if ($newest) {
++                    $srcIdsPath = $newest.FullName
++                }
++            }
++        }
++        if ($srcIdsPath -and (Test-Path -LiteralPath $srcIdsPath -PathType Leaf)) {
++            $seenIds = New-Object 'System.Collections.Generic.HashSet[string]'
++            foreach ($rawId in (Get-Content -LiteralPath $srcIdsPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
++                $trimmedId = $rawId.Trim()
++                if ($trimmedId -match "^\d+$" -and $seenIds.Add($trimmedId)) {
++                    $idsToWrite += $trimmedId
++                }
++            }
++        }
++    }
++    $idsPayload = if ($idsToWrite.Count -gt 0) { ($idsToWrite -join "`n") + "`n" } else { "" }
++    [System.IO.File]::WriteAllText($idsOutFull, $idsPayload, (New-Object System.Text.UTF8Encoding($false)))
++    Write-Host "Файл ID для cost-nutrients: $idsOutFull"
++}
++
+ $envJsonPath = Join-Path $waveDir "env.json"
+ $envJsonStr = ($envMap | ConvertTo-Json -Compress)
+ [System.IO.File]::WriteAllText($envJsonPath, $envJsonStr, (New-Object System.Text.UTF8Encoding($false)))
+ 
+ $prevEAPSum = $ErrorActionPreference
+ $ErrorActionPreference = "Continue"
+-$sumOutput = python $helper summarize --summary $summaryMd --log $runLog --env-file $envJsonPath --exit-code $exitCode --ts $ts 2>&1
++$sumOutput = & $pythonExe $helper summarize --summary $summaryMd --log $runLog --env-file $envJsonPath --exit-code $exitCode --ts $ts 2>&1
+ $sumExit = $LASTEXITCODE
+ $ErrorActionPreference = $prevEAPSum
+ 
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index d61f91b..83e853a 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -12,6 +12,7 @@
+     "tests\test_force_defects.py",
+     "tests\test_vague_units.py",
+     "tests\test_run_wave.py",
++    "tests\test_run_wave_ids_out.py",
+     "tests\test_brand_cleanup.py",
+     "tests\test_name_normalize.py",
+     "tests\test_translate_wave.py",

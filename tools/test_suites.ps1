@@ -12,6 +12,7 @@
     "tests\test_force_defects.py",
     "tests\test_vague_units.py",
     "tests\test_run_wave.py",
+    "tests\test_run_wave_ids_out.py",
     "tests\test_brand_cleanup.py",
     "tests\test_name_normalize.py",
     "tests\test_translate_wave.py",

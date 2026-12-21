@@ -26,7 +26,9 @@ param(
     [switch]$IgnoreQuota,
     [ValidateSet("gemini", "deepseek")]
     [string]$Provider = "gemini",
-    [switch]$Pilot
+    [switch]$Pilot,
+    [string]$IdsOut = "",
+    [string]$PythonExe = "C:\kdp\shared\.venv\Scripts\python.exe"
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,6 +37,10 @@ $env:PYTHONUTF8 = "1"
 
 if ($Mode -eq "translate" -and -not $Locale) {
     throw "Для -Mode translate обязателен параметр -Locale (fr_FR или de_DE)."
+}
+
+if (-not $PythonExe -or -not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
+    throw "Python из venv не найден: $PythonExe. Проверьте путь к виртуальному окружению (по умолчанию C:\kdp\shared\.venv\Scripts\python.exe)."
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -54,7 +60,7 @@ if ($Scale -gt 0) { $prepArgs += @("--scale", "$Scale") }
 if ($IgnoreQuota) { $prepArgs += "--ignore-quota" }
 if ($Pilot) { $prepArgs += "--pilot" }
 
-$prepJson = python @prepArgs
+$prepJson = & $pythonExe @prepArgs
 if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить параметры волны." }
 $prep = $prepJson | ConvertFrom-Json
 
@@ -106,13 +112,14 @@ foreach ($extraK in @("CONSOLE_VERBOSE", "LOG_FILE")) {
 [Environment]::SetEnvironmentVariable("LOG_FILE", "", "Process")
 
 $exitCode = 0
+$runStartedUtc = (Get-Date).ToUniversalTime()
 try {
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     Push-Location $repoRoot
     try {
         if (Test-Path $runLog) { Remove-Item $runLog -Force }
-        python -u rewr-transl.py 2>&1 | ForEach-Object {
+        & $pythonExe -u rewr-transl.py 2>&1 | ForEach-Object {
             $line = $_.ToString()
             $line | Out-File -FilePath $runLog -Append -Encoding utf8
             if ($line -match "\| ERROR \|" -or $line -match "Прогресс:\s*\d+/\d+\s+рецептов" -or $line -match "Остановка волны:" -or $line -match "Остаток лимита Gemini:" -or $line -match "Достигнут месячный лимит Gemini" -or $line -match "\| WARNING \|.*(quota_state|IgnoreQuota|WAVE_IGNORE_QUOTA)") {
@@ -134,13 +141,73 @@ if (-not $Live -and $exitCode -eq 0) {
     Set-Content -Path $dryMarker -Value $ts -Encoding utf8
 }
 
+if ($IdsOut) {
+    $idsOutFull = if ([System.IO.Path]::IsPathRooted($IdsOut)) {
+        [System.IO.Path]::GetFullPath($IdsOut)
+    } else {
+        [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $IdsOut))
+    }
+    $idsOutParent = Split-Path -Parent $idsOutFull
+    if ($idsOutParent -and -not (Test-Path -LiteralPath $idsOutParent)) {
+        New-Item -ItemType Directory -Force -Path $idsOutParent | Out-Null
+    }
+    $idsToWrite = @()
+    if ($Live -and (-not $Pilot)) {
+        $srcIdsPath = ""
+        if (Test-Path -LiteralPath $runLog) {
+            $logLines = Get-Content -LiteralPath $runLog -Encoding UTF8 -ErrorAction SilentlyContinue
+            foreach ($ln in $logLines) {
+                if ($ln -match "Файл ID для cost-nutrients:\s*(.+?)(?:\s*\(\d+\s*ID\))?\s*$") {
+                    $candidate = $Matches[1].Trim()
+                    if ($candidate) {
+                        $srcIdsPath = if ([System.IO.Path]::IsPathRooted($candidate)) {
+                            $candidate
+                        } else {
+                            Join-Path $repoRoot $candidate
+                        }
+                    }
+                }
+            }
+        }
+        if (-not $srcIdsPath -or -not (Test-Path -LiteralPath $srcIdsPath -PathType Leaf)) {
+            $logsDir = Join-Path $repoRoot "logs"
+            if (Test-Path -LiteralPath $logsDir -PathType Container) {
+                $pattern = if ($Mode -eq "translate") {
+                    "rewrite_ids_translate_${Locale}_*.txt"
+                } else {
+                    "rewrite_ids_adapt_*.txt"
+                }
+                $newest = Get-ChildItem -LiteralPath $logsDir -Filter $pattern -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.LastWriteTimeUtc -ge $runStartedUtc } |
+                    Sort-Object LastWriteTimeUtc -Descending |
+                    Select-Object -First 1
+                if ($newest) {
+                    $srcIdsPath = $newest.FullName
+                }
+            }
+        }
+        if ($srcIdsPath -and (Test-Path -LiteralPath $srcIdsPath -PathType Leaf)) {
+            $seenIds = New-Object 'System.Collections.Generic.HashSet[string]'
+            foreach ($rawId in (Get-Content -LiteralPath $srcIdsPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                $trimmedId = $rawId.Trim()
+                if ($trimmedId -match "^\d+$" -and $seenIds.Add($trimmedId)) {
+                    $idsToWrite += $trimmedId
+                }
+            }
+        }
+    }
+    $idsPayload = if ($idsToWrite.Count -gt 0) { ($idsToWrite -join "`n") + "`n" } else { "" }
+    [System.IO.File]::WriteAllText($idsOutFull, $idsPayload, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Файл ID для cost-nutrients: $idsOutFull"
+}
+
 $envJsonPath = Join-Path $waveDir "env.json"
 $envJsonStr = ($envMap | ConvertTo-Json -Compress)
 [System.IO.File]::WriteAllText($envJsonPath, $envJsonStr, (New-Object System.Text.UTF8Encoding($false)))
 
 $prevEAPSum = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-$sumOutput = python $helper summarize --summary $summaryMd --log $runLog --env-file $envJsonPath --exit-code $exitCode --ts $ts 2>&1
+$sumOutput = & $pythonExe $helper summarize --summary $summaryMd --log $runLog --env-file $envJsonPath --exit-code $exitCode --ts $ts 2>&1
 $sumExit = $LASTEXITCODE
 $ErrorActionPreference = $prevEAPSum
 
