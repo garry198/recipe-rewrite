@@ -27,6 +27,7 @@ param(
     [ValidateSet("gemini", "deepseek")]
     [string]$Provider = "gemini",
     [switch]$Pilot,
+    [string]$MaxCostUsd = "",
     [string]$IdsOut = "",
     [string]$PythonExe = "C:\kdp\shared\.venv\Scripts\python.exe"
 )
@@ -59,6 +60,7 @@ if ($Exclude) { $prepArgs += @("--exclude", $Exclude) }
 if ($Scale -gt 0) { $prepArgs += @("--scale", "$Scale") }
 if ($IgnoreQuota) { $prepArgs += "--ignore-quota" }
 if ($Pilot) { $prepArgs += "--pilot" }
+if ($MaxCostUsd -ne "") { $prepArgs += @("--max-cost-usd", $MaxCostUsd) }
 
 $prepJson = & $pythonExe @prepArgs
 if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить параметры волны." }
@@ -71,7 +73,7 @@ if ($Mode -eq "translate") {
     Write-Host "Волна [translate]: $modeText | provider=$Provider | locale=$Locale | status=$($prep.env.TRANSLATE_STATUS) | $idCount (recipe_rewrite.id en_US) | exclude=$exclText"
 } else {
     $scaleText = if ($Scale -gt 0) { "$Scale" } else { "default" }
-    Write-Host "Волна: $modeText | provider=$Provider | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
+    Write-Host "Волна: $modeText | provider=$Provider | status=$($prep.env.ADAPT_STATUS) | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
 }
 
 $wavesRoot = Join-Path $repoRoot "logs\waves"

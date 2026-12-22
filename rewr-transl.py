@@ -154,7 +154,7 @@ ADAPT_LIMIT = int(os.getenv("ADAPT_LIMIT", "10"))
 ADAPT_DISH_TYPES_RAW = os.getenv("ADAPT_DISH_TYPES", "").strip()
 ADAPT_MARKET = os.getenv("ADAPT_MARKET", "US")
 ADAPT_LOCALE = os.getenv("ADAPT_LOCALE", "en_US")
-ADAPT_STATUS = os.getenv("ADAPT_STATUS", "active").lower()
+ADAPT_STATUS = os.getenv("ADAPT_STATUS", "draft").lower()
 TRANSLATE_STATUS = os.getenv("TRANSLATE_STATUS", "draft").lower()
 ADAPT_FORCE = os.getenv("ADAPT_FORCE", "0").lower() in {"1", "true", "yes", "on"}
 FORCE_KEEP_DISH_NAME = os.getenv("FORCE_KEEP_DISH_NAME", "1").lower() in {"1", "true", "yes", "on"}
@@ -3186,6 +3186,8 @@ def main() -> int:
         adapt_ids_list = parse_rewrite_ids(ADAPT_IDS_RAW)
         adapt_exclude_list = parse_rewrite_ids(ADAPT_EXCLUDE_IDS_RAW)
         validate_adapt_config(ADAPT_STATUS, ADAPT_LIMIT, force=ADAPT_FORCE, adapt_ids=adapt_ids_list)
+        if not DRY_RUN:
+            LOGGER.info(f"ADAPT_STATUS={ADAPT_STATUS}")
         rewrite_ids: list[int] = []
     else:
         adapt_ids_list = []

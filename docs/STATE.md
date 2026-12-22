@@ -40,6 +40,7 @@
 - r33 — `tools/run_wave.ps1`: вызовы Python строго из venv (`-PythonExe`, по умолчанию `C:\kdp\shared\.venv\Scripts\python.exe`, явная ошибка при отсутствии) и параметр `-IdsOut <путь>` (UTF-8 без BOM, печать `Файл ID для cost-nutrients: <путь>`, в dry-run пустой файл)
 - r34 — починены 3 падавших набора тестов (`test_hub_ledger.py`: добавлено поле `provider` в `REQUIRED_FIELDS`; `test_deepseek_pilot.py`: регистрация модуля в `sys.modules` до `exec_module`; `test_translate_wave.py`: обновлена проверка охраны `create_translate_backup` с `not PILOT_MODE`)
 - r35 — добавлен навык агента `.agents/skills/task-finish/SKILL.md` для завершения задач проекта rewrite (сверка по diff, тесты, отчёт, коммит без merge)
+- r36 — защита `adapt` в волне: всегда `ADAPT_STATUS=draft`/`ADAPT_MARKET=US`/`ADAPT_LOCALE=en_US`, запрет `-Status active` для adapt, дефолт `ADAPT_STATUS=draft` в `rewr-transl.py` и `.env.example`, печать `ADAPT_STATUS=<значение>` в живом adapt, параметр `-MaxCostUsd` → `MAX_RUN_COST_USD` в `tools/run_wave.ps1` и `tools/wave_helper.py`
 - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
 - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
 

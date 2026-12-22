@@ -90,6 +90,7 @@ def build_wave_env(
     ignore_quota: bool = False,
     provider: str = "gemini",
     pilot: bool = False,
+    max_cost_usd: float | str | None = None,
 ) -> dict[str, str]:
     mode_norm = (mode or "adapt").strip().lower()
     if mode_norm not in VALID_MODES:
@@ -97,6 +98,17 @@ def build_wave_env(
     provider_norm = (provider or "gemini").strip().lower()
     if provider_norm not in VALID_PROVIDERS:
         raise ValueError(f"Недопустимый провайдер {provider!r}. Допустимо: {', '.join(VALID_PROVIDERS)}")
+
+    max_cost_env: str | None = None
+    if max_cost_usd is not None and str(max_cost_usd).strip() != "":
+        raw_cost = str(max_cost_usd).strip()
+        try:
+            cost_val = float(raw_cost)
+        except ValueError as exc:
+            raise ValueError(f"Некорректное значение -MaxCostUsd={raw_cost!r}. Ожидалось число >= 0.") from exc
+        if cost_val < 0 or cost_val != cost_val or cost_val == float("inf"):
+            raise ValueError(f"Некорректное значение -MaxCostUsd={raw_cost!r}. Ожидалось конечное число >= 0.")
+        max_cost_env = raw_cost
 
     if mode_norm == "translate":
         if not locale:
@@ -128,12 +140,24 @@ def build_wave_env(
             env_tr["WAVE_IGNORE_QUOTA"] = "1"
         if pilot:
             env_tr["PILOT_MODE"] = "1"
+        if max_cost_env is not None:
+            env_tr["MAX_RUN_COST_USD"] = max_cost_env
         return env_tr
+
+    if status and status.strip():
+        st_adapt = status.strip().lower()
+        if st_adapt != "draft":
+            raise ValueError(
+                f"Недопустимый статус {st_adapt!r} для adapt. В волне adapt допустим только 'draft'."
+            )
 
     env: dict[str, str] = {
         "APP_MODE": "adapt",
         "DRY_RUN": "0" if live else "1",
         "LLM_PROVIDER": provider_norm,
+        "ADAPT_STATUS": "draft",
+        "ADAPT_MARKET": "US",
+        "ADAPT_LOCALE": "en_US",
         "ADAPT_FORCE": "1" if force else "0",
         "ADAPT_IDS": ",".join(str(x) for x in ids),
         "ADAPT_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
@@ -142,6 +166,8 @@ def build_wave_env(
         env["WAVE_IGNORE_QUOTA"] = "1"
     if pilot:
         env["PILOT_MODE"] = "1"
+    if max_cost_env is not None:
+        env["MAX_RUN_COST_USD"] = max_cost_env
     if limit > 0:
         env["ADAPT_LIMIT"] = str(limit)
     elif ids:
@@ -377,6 +403,7 @@ def main() -> int:
     p_prep.add_argument("--ignore-quota", action="store_true")
     p_prep.add_argument("--provider", default="gemini", choices=VALID_PROVIDERS)
     p_prep.add_argument("--pilot", action="store_true")
+    p_prep.add_argument("--max-cost-usd", default=None)
 
     p_sum = sub.add_parser("summarize")
     p_sum.add_argument("--summary", type=Path, required=True)
@@ -411,6 +438,7 @@ def main() -> int:
                 ignore_quota=args.ignore_quota,
                 provider=args.provider,
                 pilot=args.pilot,
+                max_cost_usd=args.max_cost_usd,
             )
         except ValueError as exc:
             print(f"Ошибка параметров волны: {exc}", file=sys.stderr)

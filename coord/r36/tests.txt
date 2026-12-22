@@ -1,0 +1,727 @@
+﻿=== tests\test_regressions.py (exit=0) ===
+OK   tsps -> 3/4 tsp (4947)
+OK   C. -> cup
+OK   cup plus tbsp (4964)
+OK   grams + US в скобке (4983)
+OK   ¼ cup
+OK   1½ tsp
+OK   яйцо в ложки, скобка цела
+OK   масло фритюра не масштабируется
+OK   fry the bacon не замораживает масло
+OK   60 grams -> 2 oz (5382)
+OK   500 grams -> 1 lb
+OK   4 grams не трогаем
+OK   1 pinch salt не делится
+OK   per-portion в методе
+OK   общее количество в методе
+OK   склейка обрыва скобки
+OK   не склеивать со строкой-количеством (4497)
+OK   auto_fix_prep закрывает проверки
+OK   зубчик чеснока не делится (8045)
+OK   3.5 oz -> 3 1/2 oz
+OK   500 ml -> 2 cups (8515)
+OK   1 kg -> 2 1/4 lb (8653)
+OK   250 g each -> 9 oz each (8658)
+OK   2.2 lb -> 2 1/4 lb (8552)
+OK   13.5 oz -> 13 1/2 oz (8584)
+OK   'Optional:' не даёт ложного fidelity
+OK   canned не считается упаковкой (8824)
+OK   1/4 cup + 2 tbsp (8902)
+OK   2 tbsp + 1 tsp не превращается в 1 tbsp
+OK   бренды и ссылки убраны
+OK   fidelity понимает сумму строк (8787)
+OK   fidelity понимает stick -> cup
+OK   HTML <li> считается с количеством
+OK   чекбоксы ▢ ☐ • не мешают
+OK   about/(8 oz)/словесные числа
+OK   список без количеств
+OK   слои (8911) не варианты
+OK   чизкейк (8973) не варианты
+OK   бейглы (4563) — варианты
+OK   порции 12->8, 8->8, 9->4, 6->6, 20->8
+OK   test_target_servings_threshold8
+OK   источник без количеств
+OK   варианты в одном списке (4563)
+OK   350°F -> 180°C
+OK   8 oz -> 225 g
+OK   1/2 inch -> 1 cm
+OK   5- to 6-quart
+OK   fidelity понимает tsps/¼
+OK   безопасная температура курицы
+OK   ссылка на рецепт в списке
+OK   style_check poultry
+OK   run_hash unchanged (r04.3)
+OK   r16.4: run_hash default matches baseline for 3 configs
+OK   r16.4: changing RESCALE_SKIP_BAKEWARE changes run_hash
+OK   r16.4: changing RESCALE_SKIP_PAREN_QTY changes run_hash
+OK   r16.4: changing RESCALE_MAX_DIVISOR changes run_hash
+OK   r16.4: changing RESCALE_ONLY_IF_MORE_THAN changes run_hash
+OK   r16.2: NBSP 1\u00a01/2 cups scales identically
+OK   r16.2: narrow space 1\u202f1/2 cups scales identically
+OK   r16.2: 1/0 cup does not crash scale_recipe
+OK   r16.2: 1/0 cup does not crash fidelity_check
+OK   r16.2: 2 fl\u00a0oz with NBSP does not raise KeyError in fidelity_check
+OK   r16.7 (4944): metric conflict 500 g vs 1.1 oz -> 1.1 lb
+OK   r16.7 (4944): fidelity_check accepts 1.1 lb
+OK   prep_check seed с запятой (1053)
+OK   prep_check seed отсутствует
+OK   prep_check sesame seeds не ложное
+OK   prep_check seed без запятой
+OK   r20.1 (477) de_DE: zucchini after comma -> 390 g
+OK   r20.1 de_DE: parens ignored in second pass
+OK   r20.1 de_DE: water (or almond milk) stays ml/cl
+OK   r20.1 de_DE: water before second cup measure does not leak allulose
+OK   r20.1 (477) fr_FR: zucchini after comma -> 390 g
+OK   r20.1 fr_FR: parens ignored in second pass
+OK   r20.1 fr_FR: water (or almond milk) stays ml/cl
+OK   r20.1 fr_FR: water before second cup measure does not leak allulose
+OK   r20.2 de_DE: 1 cup cherry tomatoes, halved
+OK   r20.2 de_DE: 1 cup grape tomatoes, halved lengthwise
+OK   r20.2 de_DE: 1 cup finely chopped Roma tomatoes
+OK   r20.2 de_DE: 1 cup diced tomatoes
+OK   r20.2 de_DE: 1 cup crushed BBQ-flavored pork rinds
+OK   r20.2 de_DE: 1 cup dill pickle slices
+OK   r20.2 de_DE: 1 cup lupini beans
+OK   r20.2 de_DE: 1 cup diced jicama
+OK   r20.2 de_DE: 1 cup cooked chickpeas
+OK   r20.2 de_DE: 1 cup raw walnut halves
+OK   r20.2 de_DE: 1 cup fresh tarragon leaves, chopped
+OK   r20.2 de_DE: 1 cup chopped chives
+OK   r20.2 de_DE: 1 cup fresh cranberries
+OK   r20.2 de_DE: 1 cup black currants
+OK   r20.2 de_DE: 1 cup sliced olives
+OK   r20.2 de_DE: 1 cup roasted pepitas
+OK   r20.2 de_DE: 1 cup mixed seeds
+OK   r20.2 de_DE: 1 cup plain Greek yogurt
+OK   r20.2 de_DE: 1 cup sour cream
+OK   r20.2 de_DE: 1 cup cooked chicken, shredded
+OK   r20.2 de_DE: 1 cup diced mango
+OK   r20.2 de_DE: 1 cup chopped artichoke hearts
+OK   r20.2 de_DE: 1 cup mayonnaise
+OK   r20.2 fr_FR: 1 cup cherry tomatoes, halved
+OK   r20.2 fr_FR: 1 cup grape tomatoes, halved lengthwise
+OK   r20.2 fr_FR: 1 cup finely chopped Roma tomatoes
+OK   r20.2 fr_FR: 1 cup diced tomatoes
+OK   r20.2 fr_FR: 1 cup crushed BBQ-flavored pork rinds
+OK   r20.2 fr_FR: 1 cup dill pickle slices
+OK   r20.2 fr_FR: 1 cup lupini beans
+OK   r20.2 fr_FR: 1 cup diced jicama
+OK   r20.2 fr_FR: 1 cup cooked chickpeas
+OK   r20.2 fr_FR: 1 cup raw walnut halves
+OK   r20.2 fr_FR: 1 cup fresh tarragon leaves, chopped
+OK   r20.2 fr_FR: 1 cup chopped chives
+OK   r20.2 fr_FR: 1 cup fresh cranberries
+OK   r20.2 fr_FR: 1 cup black currants
+OK   r20.2 fr_FR: 1 cup sliced olives
+OK   r20.2 fr_FR: 1 cup roasted pepitas
+OK   r20.2 fr_FR: 1 cup mixed seeds
+OK   r20.2 fr_FR: 1 cup plain Greek yogurt
+OK   r20.2 fr_FR: 1 cup sour cream
+OK   r20.2 fr_FR: 1 cup cooked chicken, shredded
+OK   r20.2 fr_FR: 1 cup diced mango
+OK   r20.2 fr_FR: 1 cup chopped artichoke hearts
+OK   r20.2 fr_FR: 1 cup mayonnaise
+OK   r20.2 order de_DE: walnuts 115 before walnut 110
+OK   r20.2 order de_DE: sesame seeds 145 before seeds 140
+OK   r20.2 order de_DE: chia seeds 170 before seeds 140
+OK   r20.2 order de_DE: pumpkin seeds 130 before seeds 140
+OK   r20.2 liquids de_DE: lemon juice stays ml/cl
+OK   r20.2 liquids de_DE: balsamic vinegar stays ml/cl
+OK   r20.2 order fr_FR: walnuts 115 before walnut 110
+OK   r20.2 order fr_FR: sesame seeds 145 before seeds 140
+OK   r20.2 order fr_FR: chia seeds 170 before seeds 140
+OK   r20.2 order fr_FR: pumpkin seeds 130 before seeds 140
+OK   r20.2 liquids fr_FR: lemon juice stays ml/cl
+OK   r20.2 liquids fr_FR: balsamic vinegar stays ml/cl
+OK   r22.1 checks._UF == _EXP_UF
+OK   r22.1 checks._BASE == _EXP_BASE
+OK   r22.1 checks._UNIT_ALIAS == _EXP_ALIAS
+OK   r22.1 rewr._UNI_FRAC == _EXP_UF
+OK   r22.1 rewr._TSP_PER == _EXP_TSP_PER
+OK   r22.1 rewr._CUP_GRID
+OK   r22.1 rewr._QUARTERS
+OK   r22.1 rewr._HALVES
+OK   r22.1 rewr._TSP_OPTS
+OK   r22.1 rewr._CUP_TBSP
+OK   r22.1 metric_us_conflict
+OK   r22.1 render_unit_names
+OK   r22.1 egg_to_tbsp
+OK   r22.1 versions unchanged (u3/s23/c11)
+OK   r22.1 run_hash unchanged
+
+ИТОГО: все тесты пройдены
+=== tests\test_units_golden.py (exit=0) ===
+OK   golden fr_FR: 225 строк совпали побайтово
+=== tests\test_units_de.py (exit=0) ===
+OK   1 tsp vanilla extract -> 1 TL vanilla extract
+OK   1/2 tsp sea salt -> 1/2 TL sea salt
+OK   1-2 tsp cinnamon -> 1–2 TL cinnamon
+OK   2 tbsp olive oil -> 2 EL olive oil
+OK   1.5 tbsp butter -> 1,5 EL butter
+OK   1/4 to 1/2 tbsp lemon juice -> 1/4–1/2 EL lemon juice
+OK   1 cup almond flour -> 95 g almond flour
+OK   1/2 cup coconut flour -> 55 g coconut flour
+OK   1 1/2 cups butter -> 340 g butter
+OK   2 cups cream cheese -> 460 g cream cheese
+OK   1 cup shredded cheddar -> 110 g shredded cheddar
+OK   1 cup water -> 240 ml water
+OK   1/2 cup chicken broth -> 120 ml chicken broth
+OK   5 cups beef broth -> 1,2 l beef broth
+OK   12 fl oz heavy cream -> 355 ml heavy cream
+OK   2 fl oz espresso -> 60 ml espresso
+OK   1 quart chicken broth -> 945 ml chicken broth
+OK   2 quarts water -> 2 l water
+OK   5- to 6-quart pot -> 4,5–5,5 l pot
+OK   8 oz cream cheese -> 225 g cream cheese
+OK   0.5 oz butter -> 14 g butter
+OK   4 oz ramekins -> 120 ml ramekins
+OK   8 oz glass -> 235 ml glass
+OK   1 lb bacon -> 450 g bacon
+OK   2.5 lb pork shoulder -> 1,15 kg pork shoulder
+OK   9x13 inch baking pan -> 23 x 33 cm baking pan
+OK   1/2 inch thick -> 1 cm thick
+OK   1/4 inch slices -> 6 mm slices
+OK   1-2 inches apart -> 2,5–5 cm apart
+OK   Bake at 350°F. -> Bake at 180 °C Ober-/Unterhitze (160 °C Umluft).
+OK   Preheat oven to 400°F (205°C). -> Preheat oven to 200 °C Ober-/Unterhitze (180 °C Umluft).
+OK   Bake at 350-375°F. -> Bake at 180–190 °C Ober-/Unterhitze (160–170 °C Umluft).
+OK   Roast at 325 to 350°F. -> Roast at 160–180 °C Ober-/Unterhitze (140–160 °C Umluft).
+OK   Warm to 190°F. -> Warm to 88 °C.
+OK   Cook until the internal temperature reaches 165°F. -> Cook until the internal temperature reaches 74 °C.
+OK   Heat the oil to 350°F. -> Heat the oil to 180 °C.
+OK   ½ cup blueberries -> 75 g blueberries
+
+ИТОГО de_DE: 37/37 пройдено
+=== tests\test_adapt.py (exit=0) ===
+OK   select default: w.id IS NULL and LIMIT
+OK   select default params
+OK   select with ids
+OK   select with ids params
+OK   select with dish_types
+OK   select with dish_types params
+OK   select force=True drops w.id IS NULL
+OK   select force=True params order
+OK   select force=True without filters has serves filter
+OK   select with exclude_ids SQL and params order
+OK   INSERT cols == vals count
+OK   INSERT has needs_reprice and dish_cost_serves, no LAST_INSERT_ID
+OK   INSERT excludes nutrition/cost cols
+OK   INSERT force=True has LAST_INSERT_ID, resets nutrition/cost/version and sets needs_reprice/dish_cost_serves
+OK   rewrite UPDATE has needs_reprice=1, dish_cost_serves=?, no nutrition/cost
+OK   translate INSERT/UPDATE has LAST_INSERT_ID, needs_reprice and dish_cost_serves, no dish_cost_local
+OK   validate_adapt_config rejects bad status
+OK   validate_adapt_config rejects limit <= 0
+OK   validate_adapt_config rejects FORCE without ADAPT_IDS
+OK   format_adapt_exclude_line empty returns None
+OK   format_adapt_exclude_line formats sorted unique ids
+OK   format_adapt_exclude_line includes missing_qty_ids, manual_ids, and existing_exclude_ids
+ID 42: exists, skipped (Duplicate entry)
+OK   duplicate key skipped on force=False
+OK   insert returns lastrowid and keeps original dish_name
+OK   insert passes dish_cost_serves == servings
+OK   no serves detected for NULL/0
+OK   CSV logs no serves and DRY_RUN with recipe_id/recipe_rewrite_id
+OK   append_ids_file does not create file for empty list (DRY_RUN/skipped)
+OK   append_ids_file writes UTF-8 LF without header or CRLF
+OK   r16.3: commit_batch_with_ids writes file then commits
+OK   r16.3: commit_batch_with_ids rolls back and skips commit on OSError
+
+ИТОГО adapt: все тесты пройдены
+=== tests\test_scale_choice.py (exit=0) ===
+OK   12 srv, 4 egg whites + 2 egg yolks -> 6
+OK   12 srv, 4 large eggs -> 6
+OK   12 srv, 4801 (1 egg, 3 yolks, 2 whites) -> base 8
+OK   16 srv, no eggs -> 8
+OK   6 srv with eggs -> 6
+OK   8 srv with eggs -> 8
+OK   50 srv, 2 cups sugar -> 32
+OK   RESCALE_SMART=0 -> base 8 for 12 srv with 4 eggs
+OK   12 srv, 2 tbsp beaten egg -> base 8
+OK   12 srv, 2-3 eggs range -> base 8
+
+ИТОГО scale_choice: все тесты пройдены
+=== tests\test_recipe_refs.py (exit=0) ===
+OK   4423: 1 recipe Low-Carb Apple butter
+OK   1 batch of Basic Keto Dough recipe
+OK   see recipe notes
+OK   (see ... recipe)
+OK   recipe for ...
+OK   2 servings of ... recipe
+OK   1 cup of the sauce from the recipe above
+OK   1 cup almond flour -> empty
+OK   normal ingredients -> empty
+OK   format_adapt_exclude_line backward compatible
+OK   format_adapt_exclude_line includes ref_ids
+OK   SKIP_RECIPE_REFS=0 disables skip flag
+
+ИТОГО recipe_refs: все тесты пройдены
+=== tests\test_force_backup.py (exit=0) ===
+OK   backup serializes all columns, datetime, Decimal, None, long text
+OK   backup meta contains recipe_rewrite_ids and row_count
+OK   update_force_backup_meta stores touched_ids and inserted_ids
+OK   create_force_backup raises OSError when path cannot be written
+[DRY-RUN] Резервная копия: C:\Users\Garry\AppData\Local\Temp\tmpvyvcwluz\backups\recipe_rewrite_force_20261124_120000.jsonl
+[DRY-RUN] Будет восстановлено строк recipe_rewrite: 1 -> [4781]
+[DRY-RUN] Будет удалено вставленных строк (inserted_ids): 1 -> [9500]
+OK   rollback dry-run does not execute SQL or commit
+[APPLIED] Восстановлено строк: 1; удалено inserted_ids: 0
+OK   rollback --apply runs parameterized UPDATE for backup id only
+[APPLIED] Восстановлено строк: 1; удалено inserted_ids: 1
+OK   rollback --delete-inserted deletes only inserted_ids
+OK   force report md marks DRY_RUN, servings change, diff, and ИСПОЛЬЗОВАН В КНИГЕ
+OK   force report csv contains before/after ingredients and book flag
+Не удалось прочитать used_before из recipes3 (использую пустое значение): Unknown column 'used_before'
+OK   fetch_used_before_map returns {} on DB error
+OK   backups/ is ignored by git
+
+ИТОГО force_backup: все тесты пройдены
+=== tests\test_api_usage_log.py (exit=0) ===
+OK   api_key_fingerprint returns 8-char sha256 prefix without key
+OK   SessionCostTracker default account_label is 'main'
+OK   set_run_context empty label falls back to 'main'
+Заголовок api_usage.csv устарел. Старый файл сохранён как api_usage_legacy_20261222_185403.csv
+OK   old header rotates to api_usage_legacy_*.csv without data loss
+OK   secret API key never appears in api_usage.csv
+OK   new row has all 20 columns and exact context
+OK   report groups by account_label including legacy
+OK   report --since filters out older legacy rows
+OK   empty account_label maps to 'legacy', not 'main'
+
+ИТОГО api_usage_log: все тесты пройдены
+=== tests\test_api_reliability.py (exit=0) ===
+[API] Попытка 1/3 для ID [101, 102] завершилась ошибкой: 429 rate limit
+OK   retry succeeds on 2nd attempt with backoff and counts failed_calls
+[API] Попытка 1/3 для ID [101, 102] завершилась ошибкой: 503 unavailable
+[API] Попытка 2/3 для ID [101, 102] завершилась ошибкой: 503 unavailable
+[API] Попытка 3/3 для ID [101, 102] завершилась ошибкой: 503 unavailable
+[API] Батч ID [101, 102] упал после повторов — разбиваю на одиночные запросы.
+[API] Попытка 1/3 для ID [102] завершилась ошибкой: 503 unavailable
+[API] Попытка 2/3 для ID [102] завершилась ошибкой: 503 unavailable
+[API] Попытка 3/3 для ID [102] завершилась ошибкой: 503 unavailable
+OK   exhausted batch splits into singles (101 ok, 102 None)
+[API] Попытка 1/1 для ID [101, 102] завершилась ошибкой: 503 unavailable
+OK   disabled retries & split raises immediately after 1 attempt
+OK   MAX_RUN_COST_USD=0 disables cost limit
+OK   MAX_RUN_COST_USD stops when total_cost_usd >= limit
+OK   is_spending_cap_error detects 429 spending cap
+OK   is_spending_cap_error detects 429 quota exceeded / billing
+OK   is_spending_cap_error treats 429 RPM rate limit as temporary
+OK   is_spending_cap_error treats ambiguous 429 as temporary
+OK   is_spending_cap_error ignores 503
+[API] Достигнут месячный лимит Gemini, запуск остановлен. Поднимите лимит и повторите ту же команду, кэш сохранён. (исходная ошибка: 429 RESOURCE_EXHAUSTED: Your project has reached its monthly spending cap.)
+OK   spending cap aborts immediately without retries, sleep, or batch split
+OK   format_progress_line matches required format
+
+ИТОГО api_reliability: все тесты пройдены
+=== tests\test_force_defects.py (exit=0) ===
+OK   3813: paren-only qty disables scaling (24 -> 24) and logs warning
+OK   RESCALE_SKIP_PAREN_QTY=0 scales 3813 normally (24 -> 16)
+OK   normal 12 srv with 4 eggs -> 6
+OK   optional/to taste/for serving/garnish/coating do not disable scaling (24 -> 16)
+OK   FORCE_KEEP_DISH_NAME=1 keeps dish_name_variant in INSERT, omits from UPDATE
+OK   FORCE_KEEP_DISH_NAME=0 includes dish_name_variant in UPDATE
+OK   keep_dish_name does not change plain INSERT
+OK   force_report shows 'сохранено' and model proposal warning
+
+ИТОГО force_defects: все тесты пройдены
+=== tests\test_vague_units.py (exit=0) ===
+OK   9511: handful of shredded rocket -> 1 cup
+OK   9515: 1/2 pack feta (3.5 oz) -> 3 1/2 oz feta, crumbled
+OK   9536: bunch wild garlic (0.71 oz) -> 3/4 oz
+OK   9540: 1 pack mascarpone (8.8 oz) -> 9 oz
+OK   9594: 6 scoops MCT oil powder (2.1 oz) -> 2 oz
+OK   9605: large handful watercress (1.8 oz) -> 1 3/4 oz
+OK   1/2 pack feta (no parens) -> 4 oz feta, crumbled
+OK   1 bunch fresh thyme -> 4 sprigs fresh thyme
+OK   2 pinches sea salt -> 1/4 tsp sea salt
+OK   1 pinch sea salt unchanged
+OK   unknown vague unit kept with WARNING
+OK   checks.vague_units_check catches leftover vague units and ignores clean US units
+OK   5036: loaf pan disables scaling (10 -> 10) + WARNING
+OK   5038: 9x5 loaf pan disables scaling (12 -> 12) + WARNING
+OK   9484: springform pan disables scaling (16 -> 16) + WARNING
+OK   RESCALE_SKIP_BAKEWARE=0 scales 9484 (16 -> 8)
+OK   no bakeware scales 16 -> 8
+OK   r16.1: 1 pack feta (3 1/2 oz) -> 3 1/2 oz feta
+OK   r16.1: (½ oz) -> 1/2 oz
+OK   r16.1: (1 ½ cups) -> 1 1/2 cups
+OK   r16.1: (1/2 oz) -> 1/2 oz
+OK   r16.1: (3.5 oz) -> 3 1/2 oz
+OK   r16.1: (100 g/ 3.5 oz) -> 3 1/2 oz
+OK   r16.6 (9709): 2-3 packages goat's cheese rounds (5.3 oz) -> 5 1/4 oz
+OK   r16.6 (9720): 1/2 package smoked salmon (1.8 oz) -> 1 3/4 oz
+OK   r16.6 (9686): 1 package unsalted butter (8.8 oz) -> 9 oz unsalted butter
+OK   r16.6 (9699): Optional: 1 package feta cheese (3.5 oz) -> Optional: 3 1/2 oz feta cheese
+OK   r16.6 (9450): 1 can pumpkin puree (14 oz) -> 14 oz unsweetened pumpkin puree
+
+ИТОГО vague_units: все тесты пройдены
+=== tests\test_run_wave.py (exit=0) ===
+OK   load_ids_file UTF-8 without BOM
+OK   load_ids_file UTF-8 with BOM
+OK   wave_exclude.txt contains required manual IDs
+OK   merge_excludes merges and deduplicates
+OK   dry-run by default sets DRY_RUN=1, APP_MODE=adapt, ADAPT_LIMIT=len(ids)
+OK   live + force + scale sets DRY_RUN=0, ADAPT_FORCE=1, RESCALE_TARGET_SERVINGS=6
+OK   wave_signature matches between dry-run and live
+OK   summary.md contains mode, cost, servings changed, warnings, skipped, cost ids path
+OK   summary.md reflects spending cap stop with processed, remaining, and reason
+OK   summary.md reflects 3 consecutive failed batches stop
+OK   run_wave.ps1 streams output via ForEach-Object without Tee-Object
+OK   run_wave.ps1 filters console to progress/ERROR/stop and passes --env-file
+OK   CLI summarize with --env-file succeeds and prints short console summary
+OK   CLI summarize with broken --env-file fails with error and does not create summary.md
+OK   ConsoleLogFilter hides per-recipe lines and duplicate warnings, keeps progress and ERROR
+OK   translate fr_FR env defaults: DRY_RUN=1, status=draft, market=fr, prompt=fr_v5, excludes applied
+OK   translate de_DE live + active env
+OK   CLI prepare --mode translate without --locale fails
+OK   translate ignores wave_exclude.txt unless -Exclude is passed
+OK   run_wave.ps1 -Mode translate without -Locale fails
+OK   summary.md for translate documents recipe_rewrite.id, locale, status, and cost ids path
+
+ИТОГО run_wave: все тесты пройдены
+=== tests\test_run_wave_ids_out.py (exit=0) ===
+OK   test_run_wave_no_bare_python_calls
+OK   test_run_wave_invalid_python_exe_error
+OK   test_run_wave_ids_out_live_creates_file_and_prints_path
+OK   test_run_wave_without_ids_out_unchanged
+OK   test_run_wave_ids_out_dry_run_writes_empty_file
+OK   test_run_wave_ids_out_live_zero_inserts_empty_file
+OK   test_run_wave_ids_out_fallback_by_mtime_on_early_exit
+
+ИТОГО run_wave_ids_out: все тесты пройдены
+=== tests\test_adapt_safety.py (exit=0) ===
+test_adapt_cli_ignores_inherited_active (__main__.TestAdaptSafety.test_adapt_cli_ignores_inherited_active) ... ok
+test_adapt_env_overrides_inherited_active_and_force (__main__.TestAdaptSafety.test_adapt_env_overrides_inherited_active_and_force) ... ok
+test_adapt_rejects_active_and_other_non_draft_status (__main__.TestAdaptSafety.test_adapt_rejects_active_and_other_non_draft_status) ... ok
+test_engine_default_and_env_example_and_ps1_param (__main__.TestAdaptSafety.test_engine_default_and_env_example_and_ps1_param) ... ok
+test_max_cost_usd_passed_and_omitted (__main__.TestAdaptSafety.test_max_cost_usd_passed_and_omitted) ... ok
+test_max_cost_usd_rejects_invalid_values (__main__.TestAdaptSafety.test_max_cost_usd_rejects_invalid_values) ... ok
+test_run_wave_ps1_adapt_status_active_fails (__main__.TestAdaptSafety.test_run_wave_ps1_adapt_status_active_fails) ... ok
+test_translate_status_unchanged (__main__.TestAdaptSafety.test_translate_status_unchanged) ... ok
+System.Management.Automation.RemoteException
+----------------------------------------------------------------------
+Ran 8 tests in 1.414s
+System.Management.Automation.RemoteException
+OK
+=== tests\test_brand_cleanup.py (exit=0) ===
+OK   rule: Besti Powdered (4420)
+OK   qty preserved: Besti Powdered (4420)
+OK   idempotent: Besti Powdered (4420)
+OK   rule: Besti Brown (4422)
+OK   qty preserved: Besti Brown (4422)
+OK   idempotent: Besti Brown (4422)
+OK   rule: Besti plain blend (4457)
+OK   qty preserved: Besti plain blend (4457)
+OK   idempotent: Besti plain blend (4457)
+OK   rule: Besti cook powdered (4643)
+OK   qty preserved: Besti cook powdered (4643)
+OK   idempotent: Besti cook powdered (4643)
+OK   rule: Besti cook brown (4820)
+OK   qty preserved: Besti cook brown (4820)
+OK   idempotent: Besti cook brown (4820)
+OK   rule: Besti cook standalone (4705)
+OK   qty preserved: Besti cook standalone (4705)
+OK   idempotent: Besti cook standalone (4705)
+OK   rule: Wholesome Yum almond flour (4422)
+OK   qty preserved: Wholesome Yum almond flour (4422)
+OK   idempotent: Wholesome Yum almond flour (4422)
+OK   rule: Wholesome Yum coconut flour (4457)
+OK   qty preserved: Wholesome Yum coconut flour (4457)
+OK   idempotent: Wholesome Yum coconut flour (4457)
+OK   rule: Wholesome Yum maple syrup (4427)
+OK   qty preserved: Wholesome Yum maple syrup (4427)
+OK   idempotent: Wholesome Yum maple syrup (4427)
+OK   rule: Wholesome Yum honey (4860)
+OK   qty preserved: Wholesome Yum honey (4860)
+OK   idempotent: Wholesome Yum honey (4860)
+OK   rule: Wholesome Yum fallback prefix
+OK   qty preserved: Wholesome Yum fallback prefix
+OK   idempotent: Wholesome Yum fallback prefix
+OK   rule: Sukrin Melis (4967)
+OK   qty preserved: Sukrin Melis (4967)
+OK   idempotent: Sukrin Melis (4967)
+OK   rule: Sukrin Gold brown sugar substitute (5322)
+OK   qty preserved: Sukrin Gold brown sugar substitute (5322)
+OK   idempotent: Sukrin Gold brown sugar substitute (5322)
+OK   rule: Sukrin Gold standalone (8463)
+OK   qty preserved: Sukrin Gold standalone (8463)
+OK   idempotent: Sukrin Gold standalone (8463)
+OK   rule: Sukrin Gold sweetener (8202)
+OK   qty preserved: Sukrin Gold sweetener (8202)
+OK   idempotent: Sukrin Gold sweetener (8202)
+OK   rule: Sukrin Gold Fiber Syrup (5321)
+OK   qty preserved: Sukrin Gold Fiber Syrup (5321)
+OK   idempotent: Sukrin Gold Fiber Syrup (5321)
+OK   rule: Sukrin:1 (4967)
+OK   qty preserved: Sukrin:1 (4967)
+OK   idempotent: Sukrin:1 (4967)
+OK   rule: Sukrin:1 paren or (5129)
+OK   qty preserved: Sukrin:1 paren or (5129)
+OK   idempotent: Sukrin:1 paren or (5129)
+OK   rule: Sukrin standalone cook (4967)
+OK   qty preserved: Sukrin standalone cook (4967)
+OK   idempotent: Sukrin standalone cook (4967)
+OK   rule: Sukrin Gold or Swerve such as (8514)
+OK   qty preserved: Sukrin Gold or Swerve such as (8514)
+OK   idempotent: Sukrin Gold or Swerve such as (8514)
+OK   rule: Swerve or Sukrin Gold such as (9146)
+OK   qty preserved: Swerve or Sukrin Gold such as (9146)
+OK   idempotent: Swerve or Sukrin Gold such as (9146)
+OK   rule: Swerve erythritol or Swerve (8350)
+OK   qty preserved: Swerve erythritol or Swerve (8350)
+OK   idempotent: Swerve erythritol or Swerve (8350)
+OK   rule: Swerve or erythritol (9132)
+OK   qty preserved: Swerve or erythritol (9132)
+OK   idempotent: Swerve or erythritol (9132)
+OK   rule: Swerve paren (5297)
+OK   qty preserved: Swerve paren (5297)
+OK   idempotent: Swerve paren (5297)
+OK   rule: Swerve comma or Allulose (8086)
+OK   qty preserved: Swerve comma or Allulose (8086)
+OK   idempotent: Swerve comma or Allulose (8086)
+OK   rule: Swerve confectioners + Sukrin Melis (5458)
+OK   qty preserved: Swerve confectioners + Sukrin Melis (5458)
+OK   idempotent: Swerve confectioners + Sukrin Melis (5458)
+OK   rule: confectioners Swerve (8202)
+OK   qty preserved: confectioners Swerve (8202)
+OK   idempotent: confectioners Swerve (8202)
+OK   rule: Swerve brown sugar substitute (4964)
+OK   qty preserved: Swerve brown sugar substitute (4964)
+OK   idempotent: Swerve brown sugar substitute (4964)
+OK   rule: powdered Swerve (8790)
+OK   qty preserved: powdered Swerve (8790)
+OK   idempotent: powdered Swerve (8790)
+OK   rule: Swerve standalone
+OK   qty preserved: Swerve standalone
+OK   idempotent: Swerve standalone
+OK   rule: Swerve + amzn links (8602)
+OK   qty preserved: Swerve + amzn links (8602)
+OK   idempotent: Swerve + amzn links (8602)
+OK   rule: Lakanto chocolate bar (5460)
+OK   qty preserved: Lakanto chocolate bar (5460)
+OK   idempotent: Lakanto chocolate bar (5460)
+OK   rule: Lakanto monk fruit (5593)
+OK   qty preserved: Lakanto monk fruit (5593)
+OK   idempotent: Lakanto monk fruit (5593)
+OK   rule: Truvia (5343)
+OK   qty preserved: Truvia (5343)
+OK   idempotent: Truvia (5343)
+OK   rule: Monin
+OK   qty preserved: Monin
+OK   idempotent: Monin
+OK   rule: Vegemite + Marmite (1131)
+OK   qty preserved: Vegemite + Marmite (1131)
+OK   idempotent: Vegemite + Marmite (1131)
+OK   rule: Vegemite only (1126)
+OK   qty preserved: Vegemite only (1126)
+OK   idempotent: Vegemite only (1126)
+OK   no false positive: 1 tsp cayenne pepper or ground red hot p
+OK   no false positive: 1/2 red hot chili pepper, minced
+OK   no false positive: 1 cup almond flour [https://amzn.to/noBr
+OK   empty result triggers WARNING and keeps original
+[DRY-RUN] Затронуто текстовых строк: 2
+[DRY-RUN] Затронуто id: 1
+[DRY-RUN] Пропущено (WARNING): 0
+[DRY-RUN] Замен по брендам: Besti: 2
+[DRY-RUN] Отчёт: C:\Users\Garry\AppData\Local\Temp\tmpe7a5wwhn\logs\brand_cleanup_20261126_120000.csv
+OK   dry-run executes no UPDATE and no commit
+OK   dry-run CSV report has expected header and 2 changes
+[APPLY] Затронуто текстовых строк: 2
+[APPLY] Затронуто id: 1
+[APPLY] Пропущено (WARNING): 0
+[APPLY] Замен по брендам: Besti: 2
+[APPLY] Отчёт: C:\Users\Garry\AppData\Local\Temp\tmpe7a5wwhn\logs\brand_cleanup_20261126_120001.csv
+[APPLY] Бэкап: C:\Users\Garry\AppData\Local\Temp\tmpe7a5wwhn\logs\backup_brand_20261126_120001.csv
+[APPLY] Список id: C:\Users\Garry\AppData\Local\Temp\tmpe7a5wwhn\logs\rewrite_ids_brand_20261126_120001.txt
+OK   apply writes backup and ids file BEFORE commit
+OK   apply runs single UPDATE for affected id only with needs_reprice=1
+OK   ids file is UTF-8 without BOM and LF line endings
+OK   backup csv contains only affected row and 4 columns
+OK   write_ids failure rolls back and does not commit
+OK   parse_ids_arg merges and deduplicates preserving order
+OK   build_select_query with ids and limit
+
+ИТОГО brand_cleanup: все тесты пройдены
+=== tests\test_name_normalize.py (exit=0) ===
+OK   1. Low Carb with space -> Low-Carb
+OK   idempotent: 1. Low Carb with space -> Low-Carb
+OK   2. ALL CAPS LOW CARB -> Low-Carb + Title Case
+OK   idempotent: 2. ALL CAPS LOW CARB -> Low-Carb + Title Case
+OK   3. lowercase (low-carb) in parens
+OK   idempotent: 3. lowercase (low-carb) in parens
+OK   4. ALL CAPS with ampersand
+OK   idempotent: 4. ALL CAPS with ampersand
+OK   5. ALL CAPS with small words to/and
+OK   idempotent: 5. ALL CAPS with small words to/and
+OK   6. ALL CAPS with BBQ abbreviation
+OK   idempotent: 6. ALL CAPS with BBQ abbreviation
+OK   7. ALL CAPS hyphenated NO-BAKE
+OK   idempotent: 7. ALL CAPS hyphenated NO-BAKE
+OK   8. Quotes and braces with ALL CAPS
+OK   idempotent: 8. Quotes and braces with ALL CAPS
+OK   9. ALL CAPS BEST in mixed title -> Title Case
+OK   idempotent: 9. ALL CAPS BEST in mixed title -> Title Case
+OK   10. Possessive ALL CAPS CHICKEN'S -> Chicken's
+OK   idempotent: 10. Possessive ALL CAPS CHICKEN'S -> Chicken's
+OK   11. NBSP and U+202F in Low Carb
+OK   idempotent: 11. NBSP and U+202F in Low Carb
+OK   12. Small word after colon/paren/dash capitalized
+OK   idempotent: 12. Small word after colon/paren/dash capitalized
+OK   13. Small words in middle lowercased
+OK   idempotent: 13. Small words in middle lowercased
+OK   14. Abbreviations BLT, MCT, PB, NYC, USA, UK, DIY, TV
+OK   idempotent: 14. Abbreviations BLT, MCT, PB, NYC, USA, UK, DIY, TV
+OK   15. Hyphenated lowercase parts capitalized
+OK   idempotent: 15. Hyphenated lowercase parts capitalized
+OK   16. Mixed-case brand/word preserved
+OK   idempotent: 16. Mixed-case brand/word preserved
+OK   17. French 'de' small word lowercased
+OK   idempotent: 17. French 'de' small word lowercased
+OK   18. Empty and whitespace-only string
+OK   idempotent: 18. Empty and whitespace-only string
+OK   fr_FR 1. Poulet à la crème (preserved)
+OK   idempotent: fr_FR 1. Poulet à la crème (preserved)
+OK   de_DE 2. Käsekuchen mit Himbeeren (preserved)
+OK   idempotent: de_DE 2. Käsekuchen mit Himbeeren (preserved)
+OK   de_DE 3. Low-Carb Brot (preserved)
+OK   idempotent: de_DE 3. Low-Carb Brot (preserved)
+OK   fr_FR 4. NBSP and U+202F normalized, case preserved
+OK   idempotent: fr_FR 4. NBSP and U+202F normalized, case preserved
+OK   fr_FR 5. ALL CAPS preserved + strip
+OK   idempotent: fr_FR 5. ALL CAPS preserved + strip
+OK   de_DE 6. lowercase low carb not forced to Low-Carb
+OK   idempotent: de_DE 6. lowercase low carb not forced to Low-Carb
+OK   dish_name.yaml loads required abbreviations
+OK   dish_name.yaml loads required small words
+OK   rewr-transl.py imports normalize_dish_name
+OK   save_adapted_recipe normalizes dish_name_variant with en_US
+OK   save_rewritten_recipe (translate) normalizes dish_name_variant with TARGET_LOCALE
+
+ИТОГО name_normalize: все тесты пройдены
+=== tests\test_translate_wave.py (exit=0) ===
+OK   build_translate_insert_sql includes status and qualified recipe_rewrite.id in ON DUPLICATE KEY UPDATE
+OK   build_translate_insert_sql aliases source table as src and qualifies WHERE src.id = ?
+OK   build_translate_insert_sql placeholder order matches save_rewritten_recipe params
+OK   create_translate_backup writes translate_<locale>_<ts>.jsonl
+[DRY-RUN] Бэкап: C:\Users\Garry\AppData\Local\Temp\tmphgmkkw3v\backups\translate_fr_FR_20261201_120000.jsonl
+[DRY-RUN] Файл ID: C:\Users\Garry\AppData\Local\Temp\tmphgmkkw3v\rewrite_ids_translate_fr_FR_20261201_120000.txt
+[DRY-RUN] Будет восстановлено перезаписанных строк: 1 -> [501]
+[DRY-RUN] Будет удалено созданных волной строк: 1 -> [502]
+OK   rollback_translate dry-run does not execute SQL or commit
+[APPLIED] Восстановлено строк: 1; удалено созданных строк: 1
+OK   rollback_translate --apply updates backed up row 501, deletes created row 502, commits
+OK   rewr-transl.py formats ids_out_file with TARGET_LOCALE for translate
+OK   rewr-transl.py guards create_translate_backup with not DRY_RUN and not PILOT_MODE
+OK   r25: new prompt files de_v1_1 and fr_v5 exist (and old v1/v4 preserved)
+OK   r25: locales/de_DE.yaml and fr_FR.yaml point to de_v1_1 and fr_v5
+OK   r25: rewr-transl.py default PROMPT_FILE_TRANSLATE points to fr_v5
+OK   r25: de_v1_1 contains rules (a) vague-no-1, (b) Low-Carb/Keto, (c) drop Recipe
+OK   r25: fr_v5 contains rules (a) vague-no-1, (b) Low-Carb/Keto, (c) drop Recipe
+OK   r26: de_DE accepts real translated recipe 466 (Butter/optional)
+OK   r26: de_DE accepts real translated recipe 4537 (Butter/optional)
+OK   r26: de_DE accepts real translated recipe 5058 (Butter/optional)
+OK   r26: de_DE rejects untranslated line with >=2 English words (cream, cheese, softened)
+OK   r26: fr_FR and en_US keep full _EN_INGR (including butter and optional)
+OK   r26: fr_FR still rejects butter + optional
+OK   r26: unique word counting treats repeated 'optional' across 2 lines as 1 word
+OK   r31: fr_FR ignores 'un quart de la préparation' in final_check
+OK   r31: fr_FR ignores '3 quarts de tasse' in final_check
+OK   r31: fr_FR still catches '2 cups' (cup) and '350°F' in final_check
+OK   r31: de_DE and en_US still catch 'quart'/'quarts' in final_check
+
+ИТОГО translate_wave: все тесты пройдены
+=== tests\test_translate_preflight.py (exit=0) ===
+OK   preflight counts all 9 ingredient lines
+OK   preflight writes CSV file
+OK   CSV header matches contract
+OK   cup unknown product flagged and converted to ml/cl
+OK   top_cup_words includes dragonfruit/puree
+OK   stick flagged
+OK   package flagged
+OK   pinch flagged
+OK   unknown unit cloves flagged
+OK   missing measure flagged
+OK   range flagged
+OK   fraction flagged
+OK   de_DE cup unknown converts to 240 ml (no cl)
+OK   r20 preflight de_DE: 477 zucchini -> 390 g and not unknown cup
+OK   r20 preflight de_DE: 274 pork rinds -> 50 g and not flagged
+OK   r20 preflight de_DE: 950 cherry tomatoes -> 150 g and not flagged
+OK   r20 preflight de_DE: 1356 walnut halves -> 145 g and not unknown cup
+OK   r20 preflight de_DE: 477 lemon juice stays 60 ml
+OK   r20 preflight fr_FR: 477 zucchini -> 390 g and not unknown cup
+OK   r20 preflight fr_FR: 274 pork rinds -> 50 g and not flagged
+OK   r20 preflight fr_FR: 950 cherry tomatoes -> 150 g and not flagged
+OK   r20 preflight fr_FR: 1356 walnut halves -> 145 g and not unknown cup
+OK   r20 preflight fr_FR: 477 lemon juice stays 60 ml
+OK   translate_preflight.py is SELECT-only without Gemini API calls
+
+ИТОГО translate_preflight: все тесты пройдены
+=== tests\test_audit_golden.py (exit=0) ===
+test_auditor_md_limits_and_sections (__main__.TestReviewerSuccessionDocs.test_auditor_md_limits_and_sections) ... ok
+test_golden_and_holdout_suites (__main__.TestReviewerSuccessionDocs.test_golden_and_holdout_suites) ... ok
+test_history_and_eval_docs_exist_and_clean (__main__.TestReviewerSuccessionDocs.test_history_and_eval_docs_exist_and_clean) ... ok
+test_no_holdout_leak_in_auditor_or_eval (__main__.TestReviewerSuccessionDocs.test_no_holdout_leak_in_auditor_or_eval) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.039s
+
+OK
+=== tests\test_hub_ledger.py (exit=0) ===
+test_adapt_force_does_not_bypass_quota_while_ignore_quota_does (__main__.TestHubUsageLedger.test_adapt_force_does_not_bypass_quota_while_ignore_quota_does) ... ok
+test_attempt_and_error_with_retry_new_attempt_id (__main__.TestHubUsageLedger.test_attempt_and_error_with_retry_new_attempt_id) ... ok
+test_attempt_and_ok_on_successful_call (__main__.TestHubUsageLedger.test_attempt_and_ok_on_successful_call) ... ok
+test_dec05_fixture_cost_recalculates_to_068 (__main__.TestHubUsageLedger.test_dec05_fixture_cost_recalculates_to_068) ... ok
+test_env_path_resolution (__main__.TestHubUsageLedger.test_env_path_resolution) ... ok
+test_failed_429_and_503_recorded_with_zero_tokens (__main__.TestHubUsageLedger.test_failed_429_and_503_recorded_with_zero_tokens) ... ok
+test_pricing_json_env_custom_rates_cached_and_unknown_default (__main__.TestHubUsageLedger.test_pricing_json_env_custom_rates_cached_and_unknown_default) ... ok
+test_pricing_json_missing_or_broken_falls_back_with_warning (__main__.TestHubUsageLedger.test_pricing_json_missing_or_broken_falls_back_with_warning) ... ok
+test_quota_balance_calculation_from_fixtures (__main__.TestHubUsageLedger.test_quota_balance_calculation_from_fixtures) ... ok
+test_spend_cap_reached_stops_without_retries_and_summary (__main__.TestHubUsageLedger.test_spend_cap_reached_stops_without_retries_and_summary) ... ok
+test_success_event_schema_types_and_no_secret (__main__.TestHubUsageLedger.test_success_event_schema_types_and_no_secret) ... ok
+test_unavailable_path_logs_warning_without_crashing (__main__.TestHubUsageLedger.test_unavailable_path_logs_warning_without_crashing) ... ok
+test_unavailable_quota_state_logs_warning_without_crashing (__main__.TestHubUsageLedger.test_unavailable_quota_state_logs_warning_without_crashing) ... ok
+test_unknown_model_marks_pricing_unknown (__main__.TestHubUsageLedger.test_unknown_model_marks_pricing_unknown) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.355s
+
+OK
+=== tests\test_deepseek_pilot.py (exit=0) ===
+OK   wave_helper default provider is gemini
+OK   wave_helper default has no PILOT_MODE
+OK   wave_helper deepseek + pilot sets env
+OK   wave_helper rejects unknown provider
+OK   wave_signature differs by provider
+OK   wave_signature differs by pilot
+OK   DeepSeek request uses /chat/completions, non-thinking, json_object, temperature=0
+OK   DeepSeek strips code fence and parses usage
+OK   DeepSeek error message does not leak API key
+OK   is_peak_utc Mon 02:00 UTC is peak
+OK   is_peak_utc Mon 04:00 UTC is off_peak
+OK   is_peak_utc Sat 02:00 UTC is off_peak
+OK   cache files separated by provider and model
+OK   usage.jsonl event has provider=deepseek, model=deepseek-flash, pricing_period=off_peak, consumer=rewrite, stage=rewrite/adapt
+OK   secret key not in usage.jsonl or api_usage.csv
+OK   DeepSeek usage does not reduce Gemini remaining quota
+OK   check_wave_quota skips quota check for deepseek
+2026-12-22 18:54:18,239 | INFO | ADAPT_STATUS=draft
+2026-12-22 18:54:18,250 | INFO | Запуск | Режим: ADAPT | Провайдер: deepseek (deepseek-flash) | ID: 0 | DRY_RUN: False | PILOT: True | Thinking: OFF | Hash: 603bea7c | Checks: c11 | Strict: True
+2026-12-22 18:54:18,252 | INFO | --- Батч 1/1 | ID: [5692] ---
+2026-12-22 18:54:18,253 | INFO | [API] Запрашиваем у deepseek (deepseek-flash) ID: [5692]
+2026-12-22 18:54:18,275 | INFO | Tokens: 1200 | Стоимость API: $0.000211
+2026-12-22 18:54:18,279 | INFO | Прогресс: 1/1 рецептов | батч 1/1 | потрачено $0.00 | пропущено 0
+2026-12-22 18:54:18,279 | INFO | === ЗАВЕРШЕНО ===
+2026-12-22 18:54:18,279 | INFO | Аккаунт: main | key_fp: fcd15d25
+2026-12-22 18:54:18,279 | INFO | === РАСХОДЫ НА API (СЕАНС) ===
+2026-12-22 18:54:18,279 | INFO | Всего платных запросов: 1
+2026-12-22 18:54:18,279 | INFO | ИТОГО потрачено (оценка): $0.0002 USD
+2026-12-22 18:54:18,279 | INFO | Токены: вход 1000, выход 200 (из них мысли 0); отклонено строгой проверкой (оплачено, не сохранено): 0
+2026-12-22 18:54:18,279 | INFO | Для сверки с биллингом используйте api_usage.csv (по строке на каждый запрос).
+2026-12-22 18:54:18,282 | INFO | Пилот сохранён: C:\Users\Garry\AppData\Local\Temp\tmpshbb5gdb\pilot_run\deepseek и C:\Users\Garry\AppData\Local\Temp\tmpshbb5gdb\pilot_run\compare.csv (1 записей)
+OK   Pilot mode exits 0 without DB writes or commit
+OK   Pilot writes <provider>/<id>.json and compare.csv
+OK   pilot_compare generates review10.md with both providers and cost per accepted
+
+ALL CHECKS PASSED
+SUITES_TOTAL=21 SUITES_FAILED=0

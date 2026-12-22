@@ -1,0 +1,168 @@
+﻿diff --git a/.env.example b/.env.example
+index 1ebbd4a..ba3a120 100644
+--- a/.env.example
++++ b/.env.example
+@@ -23,7 +23,7 @@ ADAPT_LIMIT=10
+ # ADAPT_DISH_TYPES=dessert,snack
+ ADAPT_MARKET=US
+ ADAPT_LOCALE=en_US
+-ADAPT_STATUS=active
++ADAPT_STATUS=draft
+ ADAPT_FORCE=0
+ FORCE_KEEP_DISH_NAME=1
+ 
+diff --git a/docs/STATE.md b/docs/STATE.md
+index 1379a64..245d0c8 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -40,6 +40,7 @@
+ - r33 — `tools/run_wave.ps1`: вызовы Python строго из venv (`-PythonExe`, по умолчанию `C:\kdp\shared\.venv\Scripts\python.exe`, явная ошибка при отсутствии) и параметр `-IdsOut <путь>` (UTF-8 без BOM, печать `Файл ID для cost-nutrients: <путь>`, в dry-run пустой файл)
+ - r34 — починены 3 падавших набора тестов (`test_hub_ledger.py`: добавлено поле `provider` в `REQUIRED_FIELDS`; `test_deepseek_pilot.py`: регистрация модуля в `sys.modules` до `exec_module`; `test_translate_wave.py`: обновлена проверка охраны `create_translate_backup` с `not PILOT_MODE`)
+ - r35 — добавлен навык агента `.agents/skills/task-finish/SKILL.md` для завершения задач проекта rewrite (сверка по diff, тесты, отчёт, коммит без merge)
++- r36 — защита `adapt` в волне: всегда `ADAPT_STATUS=draft`/`ADAPT_MARKET=US`/`ADAPT_LOCALE=en_US`, запрет `-Status active` для adapt, дефолт `ADAPT_STATUS=draft` в `rewr-transl.py` и `.env.example`, печать `ADAPT_STATUS=<значение>` в живом adapt, параметр `-MaxCostUsd` → `MAX_RUN_COST_USD` в `tools/run_wave.ps1` и `tools/wave_helper.py`
+ - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+ - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
+ 
+diff --git a/rewr-transl.py b/rewr-transl.py
+index 3c20baf..caf5785 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -154,7 +154,7 @@ ADAPT_LIMIT = int(os.getenv("ADAPT_LIMIT", "10"))
+ ADAPT_DISH_TYPES_RAW = os.getenv("ADAPT_DISH_TYPES", "").strip()
+ ADAPT_MARKET = os.getenv("ADAPT_MARKET", "US")
+ ADAPT_LOCALE = os.getenv("ADAPT_LOCALE", "en_US")
+-ADAPT_STATUS = os.getenv("ADAPT_STATUS", "active").lower()
++ADAPT_STATUS = os.getenv("ADAPT_STATUS", "draft").lower()
+ TRANSLATE_STATUS = os.getenv("TRANSLATE_STATUS", "draft").lower()
+ ADAPT_FORCE = os.getenv("ADAPT_FORCE", "0").lower() in {"1", "true", "yes", "on"}
+ FORCE_KEEP_DISH_NAME = os.getenv("FORCE_KEEP_DISH_NAME", "1").lower() in {"1", "true", "yes", "on"}
+@@ -3186,6 +3186,8 @@ def main() -> int:
+         adapt_ids_list = parse_rewrite_ids(ADAPT_IDS_RAW)
+         adapt_exclude_list = parse_rewrite_ids(ADAPT_EXCLUDE_IDS_RAW)
+         validate_adapt_config(ADAPT_STATUS, ADAPT_LIMIT, force=ADAPT_FORCE, adapt_ids=adapt_ids_list)
++        if not DRY_RUN:
++            LOGGER.info(f"ADAPT_STATUS={ADAPT_STATUS}")
+         rewrite_ids: list[int] = []
+     else:
+         adapt_ids_list = []
+diff --git a/tools/run_wave.ps1 b/tools/run_wave.ps1
+index 4b313d6..0c1c1f6 100644
+--- a/tools/run_wave.ps1
++++ b/tools/run_wave.ps1
+@@ -27,6 +27,7 @@ param(
+     [ValidateSet("gemini", "deepseek")]
+     [string]$Provider = "gemini",
+     [switch]$Pilot,
++    [string]$MaxCostUsd = "",
+     [string]$IdsOut = "",
+     [string]$PythonExe = "C:\kdp\shared\.venv\Scripts\python.exe"
+ )
+@@ -59,6 +60,7 @@ if ($Exclude) { $prepArgs += @("--exclude", $Exclude) }
+ if ($Scale -gt 0) { $prepArgs += @("--scale", "$Scale") }
+ if ($IgnoreQuota) { $prepArgs += "--ignore-quota" }
+ if ($Pilot) { $prepArgs += "--pilot" }
++if ($MaxCostUsd -ne "") { $prepArgs += @("--max-cost-usd", $MaxCostUsd) }
+ 
+ $prepJson = & $pythonExe @prepArgs
+ if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить параметры волны." }
+@@ -71,7 +73,7 @@ if ($Mode -eq "translate") {
+     Write-Host "Волна [translate]: $modeText | provider=$Provider | locale=$Locale | status=$($prep.env.TRANSLATE_STATUS) | $idCount (recipe_rewrite.id en_US) | exclude=$exclText"
+ } else {
+     $scaleText = if ($Scale -gt 0) { "$Scale" } else { "default" }
+-    Write-Host "Волна: $modeText | provider=$Provider | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
++    Write-Host "Волна: $modeText | provider=$Provider | status=$($prep.env.ADAPT_STATUS) | $idCount | force=$([int]$Force.IsPresent) | scale=$scaleText | exclude=$exclText"
+ }
+ 
+ $wavesRoot = Join-Path $repoRoot "logs\waves"
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index 83e853a..54e9f96 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -13,6 +13,7 @@
+     "tests\test_vague_units.py",
+     "tests\test_run_wave.py",
+     "tests\test_run_wave_ids_out.py",
++    "tests\test_adapt_safety.py",
+     "tests\test_brand_cleanup.py",
+     "tests\test_name_normalize.py",
+     "tests\test_translate_wave.py",
+diff --git a/tools/wave_helper.py b/tools/wave_helper.py
+index 5eb0e21..c323e1c 100644
+--- a/tools/wave_helper.py
++++ b/tools/wave_helper.py
+@@ -90,6 +90,7 @@ def build_wave_env(
+     ignore_quota: bool = False,
+     provider: str = "gemini",
+     pilot: bool = False,
++    max_cost_usd: float | str | None = None,
+ ) -> dict[str, str]:
+     mode_norm = (mode or "adapt").strip().lower()
+     if mode_norm not in VALID_MODES:
+@@ -98,6 +99,17 @@ def build_wave_env(
+     if provider_norm not in VALID_PROVIDERS:
+         raise ValueError(f"Недопустимый провайдер {provider!r}. Допустимо: {', '.join(VALID_PROVIDERS)}")
+ 
++    max_cost_env: str | None = None
++    if max_cost_usd is not None and str(max_cost_usd).strip() != "":
++        raw_cost = str(max_cost_usd).strip()
++        try:
++            cost_val = float(raw_cost)
++        except ValueError as exc:
++            raise ValueError(f"Некорректное значение -MaxCostUsd={raw_cost!r}. Ожидалось число >= 0.") from exc
++        if cost_val < 0 or cost_val != cost_val or cost_val == float("inf"):
++            raise ValueError(f"Некорректное значение -MaxCostUsd={raw_cost!r}. Ожидалось конечное число >= 0.")
++        max_cost_env = raw_cost
++
+     if mode_norm == "translate":
+         if not locale:
+             raise ValueError("Для режима translate обязателен параметр -Locale (fr_FR или de_DE).")
+@@ -128,12 +140,24 @@ def build_wave_env(
+             env_tr["WAVE_IGNORE_QUOTA"] = "1"
+         if pilot:
+             env_tr["PILOT_MODE"] = "1"
++        if max_cost_env is not None:
++            env_tr["MAX_RUN_COST_USD"] = max_cost_env
+         return env_tr
+ 
++    if status and status.strip():
++        st_adapt = status.strip().lower()
++        if st_adapt != "draft":
++            raise ValueError(
++                f"Недопустимый статус {st_adapt!r} для adapt. В волне adapt допустим только 'draft'."
++            )
++
+     env: dict[str, str] = {
+         "APP_MODE": "adapt",
+         "DRY_RUN": "0" if live else "1",
+         "LLM_PROVIDER": provider_norm,
++        "ADAPT_STATUS": "draft",
++        "ADAPT_MARKET": "US",
++        "ADAPT_LOCALE": "en_US",
+         "ADAPT_FORCE": "1" if force else "0",
+         "ADAPT_IDS": ",".join(str(x) for x in ids),
+         "ADAPT_EXCLUDE_IDS": ",".join(str(x) for x in exclude_ids),
+@@ -142,6 +166,8 @@ def build_wave_env(
+         env["WAVE_IGNORE_QUOTA"] = "1"
+     if pilot:
+         env["PILOT_MODE"] = "1"
++    if max_cost_env is not None:
++        env["MAX_RUN_COST_USD"] = max_cost_env
+     if limit > 0:
+         env["ADAPT_LIMIT"] = str(limit)
+     elif ids:
+@@ -377,6 +403,7 @@ def main() -> int:
+     p_prep.add_argument("--ignore-quota", action="store_true")
+     p_prep.add_argument("--provider", default="gemini", choices=VALID_PROVIDERS)
+     p_prep.add_argument("--pilot", action="store_true")
++    p_prep.add_argument("--max-cost-usd", default=None)
+ 
+     p_sum = sub.add_parser("summarize")
+     p_sum.add_argument("--summary", type=Path, required=True)
+@@ -411,6 +438,7 @@ def main() -> int:
+                 ignore_quota=args.ignore_quota,
+                 provider=args.provider,
+                 pilot=args.pilot,
++                max_cost_usd=args.max_cost_usd,
+             )
+         except ValueError as exc:
+             print(f"Ошибка параметров волны: {exc}", file=sys.stderr)
