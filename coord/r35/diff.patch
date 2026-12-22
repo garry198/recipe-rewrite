@@ -1,0 +1,35 @@
+﻿diff --git a/.agents/skills/task-finish/SKILL.md b/.agents/skills/task-finish/SKILL.md
+new file mode 100644
+index 0000000..9e13606
+--- /dev/null
++++ b/.agents/skills/task-finish/SKILL.md
+@@ -0,0 +1,17 @@
++---
++name: task-finish
++description: 'Применять в конце любой задачи проекта rewrite (rNN) перед тем как сказать "готово": проверка пунктов задания по diff, целевые тесты, отчёт coord\<код>\report.md, коммит в ветке задачи без merge, итоговое сообщение по пунктам'
++---
++
++# Завершение задачи проекта rewrite (rNN)
++
++Выполни шаги по порядку перед тем, как объявить задачу готовой.
++
++1. Открой задание в `C:\kdp\_hub\tasks\rw\<код>.md` (не в `coord\`). Выпиши все пункты (`rNN.1`, `rNN.2` …) и строку «Правила». Если есть раздел «Доработка» — учти и его.
++2. Для каждого пункта найди в `git diff main...HEAD` код и тест, который его закрывает. Нет кода или теста — задача не готова.
++3. Тесты: запускай `C:\kdp\shared\.venv\Scripts\python.exe tests\test_<имя>.py` (целевые и смежные) и `tools\test_suites.ps1` для полного набора. Только PowerShell. Без сети, БД, API, `.env` и платных запусков: проверка на моках.
++4. Нельзя: удалять или ослаблять существующие тесты (править только если задание разрешает; иначе описать в отчёте в разделе «Изменённые тесты»), менять версии `UNITS`/`SCALE`/`CHECKS` и промпты без пункта в задании, писать в БД (только `SELECT`), трогать `.env`, делать платные запуски.
++5. Отчёт: `coord\<код>\report.md` по структуре предыдущих отчётов (см. `coord\r34\report.md`): что было и что исправлено, версии, тесты, граничные случаи, данные/БД, допущения, открытые вопросы, модель и эффективность, изменённые тесты, раздел «Навыки» (какие `SKILL.md` открыл). Также `coord\<код>\tests.txt` (вывод `tools\test_suites.ps1`) и `coord\<код>\diff.patch`.
++6. Добавь одну строку про задачу в `docs\STATE.md` («Дорожная карта»).
++7. Закоммить все изменения в ветке задачи (`git status` чистый), без `merge` и `push`. Не запускать `agy`, `accept`, `merge`.
++8. Итоговое сообщение: по каждому пункту задания — «сделано / не сделано / причина». Не писать «всё уже реализовано», не проверив пункты по diff.
+diff --git a/docs/STATE.md b/docs/STATE.md
+index d6aeb83..1379a64 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -39,6 +39,7 @@
+ - r20 — перевод: 23 новых `cup_grams` в `de_DE.yaml`/`fr_FR.yaml` и двухпроходный поиск продукта после запятой/скобок (в `worker/r20`)
+ - r33 — `tools/run_wave.ps1`: вызовы Python строго из venv (`-PythonExe`, по умолчанию `C:\kdp\shared\.venv\Scripts\python.exe`, явная ошибка при отсутствии) и параметр `-IdsOut <путь>` (UTF-8 без BOM, печать `Файл ID для cost-nutrients: <путь>`, в dry-run пустой файл)
+ - r34 — починены 3 падавших набора тестов (`test_hub_ledger.py`: добавлено поле `provider` в `REQUIRED_FIELDS`; `test_deepseek_pilot.py`: регистрация модуля в `sys.modules` до `exec_module`; `test_translate_wave.py`: обновлена проверка охраны `create_translate_backup` с `not PILOT_MODE`)
++- r35 — добавлен навык агента `.agents/skills/task-finish/SKILL.md` для завершения задач проекта rewrite (сверка по diff, тесты, отчёт, коммит без merge)
+ - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+ - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
+ 
