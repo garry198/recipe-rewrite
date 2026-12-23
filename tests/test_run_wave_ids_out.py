@@ -4,7 +4,7 @@
 - в dry-run -IdsOut пишет пустой файл;
 - при -Live с 0 вставок -IdsOut пишет пустой файл;
 - без -IdsOut файл не создаётся и поведение прежнее;
-- fallback по mtime, если rewr-transl.py завершился после записи rewrite_ids_adapt_*.txt без финальной строки в логе.
+- fallback по mtime (только с -AllowNewestFallback), если rewr-transl.py завершился после записи rewrite_ids_adapt_*.txt без финальной строки в логе.
 Запуск: python tests/test_run_wave_ids_out.py
 """
 from __future__ import annotations
@@ -197,7 +197,7 @@ raise SystemExit(2)
         ids_out_fb = tmp_path / "out_fallback.txt"
         proc_fb = run_ps(
             ps1_live_fallback,
-            ["-Ids", "201", "-Live", "-Yes", "-PythonExe", sys.executable, "-IdsOut", str(ids_out_fb)],
+            ["-Ids", "201", "-Live", "-Yes", "-AllowNewestFallback", "-PythonExe", sys.executable, "-IdsOut", str(ids_out_fb)],
             cwd=mock_live_fallback,
         )
         raw_fb = ids_out_fb.read_bytes() if ids_out_fb.is_file() else b""
@@ -209,6 +209,21 @@ raise SystemExit(2)
             and raw_fb.decode("utf-8") == "701\n702\n"
             and f"Файл ID для cost-nutrients: {ids_out_fb}" in (proc_fb.stdout or ""),
             f"rc={proc_fb.returncode} bytes={raw_fb!r} out={proc_fb.stdout!r} err={proc_fb.stderr!r}",
+        )
+
+        # 8. Без -AllowNewestFallback свежий rewrite_ids_adapt_*.txt не используется
+        ids_out_nofb = tmp_path / "out_nofallback.txt"
+        proc_nofb = run_ps(
+            ps1_live_fallback,
+            ["-Ids", "201", "-Live", "-Yes", "-PythonExe", sys.executable, "-IdsOut", str(ids_out_nofb)],
+            cwd=mock_live_fallback,
+        )
+        check(
+            "test_run_wave_ids_out_no_fallback_without_flag",
+            proc_nofb.returncode == 2
+            and ids_out_nofb.is_file()
+            and ids_out_nofb.read_bytes() == b"",
+            f"rc={proc_nofb.returncode} out={proc_nofb.stdout!r} err={proc_nofb.stderr!r}",
         )
 
     print(

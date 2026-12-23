@@ -481,6 +481,9 @@ def build_usage_event(
         "account": str(account or "main"),
         "key_fp": str(key_fp or ""),
     }
+    wave_name = (os.environ.get("WAVE_NAME") or "").strip()[:64]
+    if wave_name:
+        event["wave_name"] = wave_name
     if prompt_cache_hit_tokens is not None:
         event["prompt_cache_hit_tokens"] = int(prompt_cache_hit_tokens)
     if prompt_cache_miss_tokens is not None:

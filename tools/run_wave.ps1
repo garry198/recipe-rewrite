@@ -29,6 +29,7 @@ param(
     [switch]$Pilot,
     [string]$MaxCostUsd = "",
     [string]$IdsOut = "",
+    [switch]$AllowNewestFallback,
     [string]$PythonExe = "C:\kdp\shared\.venv\Scripts\python.exe"
 )
 
@@ -171,7 +172,11 @@ if ($IdsOut) {
                 }
             }
         }
-        if (-not $srcIdsPath -or -not (Test-Path -LiteralPath $srcIdsPath -PathType Leaf)) {
+        $srcMissing = (-not $srcIdsPath -or -not (Test-Path -LiteralPath $srcIdsPath -PathType Leaf))
+        if ($srcMissing -and -not $AllowNewestFallback) {
+            Write-Warning "В run.log нет строки 'Файл ID для cost-nutrients:'; fallback на свежий файл ID выключен (включается -AllowNewestFallback). -IdsOut будет пустым."
+        }
+        if ($srcMissing -and $AllowNewestFallback) {
             $logsDir = Join-Path $repoRoot "logs"
             if (Test-Path -LiteralPath $logsDir -PathType Container) {
                 $pattern = if ($Mode -eq "translate") {
@@ -199,7 +204,18 @@ if ($IdsOut) {
         }
     }
     $idsPayload = if ($idsToWrite.Count -gt 0) { ($idsToWrite -join "`n") + "`n" } else { "" }
-    [System.IO.File]::WriteAllText($idsOutFull, $idsPayload, (New-Object System.Text.UTF8Encoding($false)))
+    $idsTmp = "$idsOutFull.tmp-$PID"
+    try {
+        [System.IO.File]::WriteAllText($idsTmp, $idsPayload, (New-Object System.Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $idsOutFull -PathType Leaf) {
+            [System.IO.File]::Replace($idsTmp, $idsOutFull, [NullString]::Value)
+        } else {
+            [System.IO.File]::Move($idsTmp, $idsOutFull)
+        }
+    } catch {
+        if (Test-Path -LiteralPath $idsTmp) { Remove-Item -LiteralPath $idsTmp -Force -ErrorAction SilentlyContinue }
+        throw
+    }
     Write-Host "Файл ID для cost-nutrients: $idsOutFull"
 }
 
