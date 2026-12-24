@@ -1,0 +1,18 @@
+﻿python.exe : test_agents_and_gemini_byte_equal (__main__.TestAgentRules.test_agents_and_gemini_byte_equal) ... ok
+At line:1 char:272
++ ... | Out-Null; & "C:\kdp\shared\.venv\Scripts\python.exe" tests\test_age ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_agents_and...e_equal) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_agents_first_line_points_to_hub_standards (__main__.TestAgentRules.test_agents_first_line_points_to_hub_standards)
+ ... ok
+test_agents_has_board_section_exactly_once (__main__.TestAgentRules.test_agents_has_board_section_exactly_once) ... ok
+test_agents_size_within_limit (__main__.TestAgentRules.test_agents_size_within_limit) ... ok
+test_claude_md_is_link_to_agents (__main__.TestAgentRules.test_claude_md_is_link_to_agents) ... ok
+test_no_secrets_in_rule_files (__main__.TestAgentRules.test_no_secrets_in_rule_files) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.004s
+
+OK

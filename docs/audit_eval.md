@@ -17,7 +17,7 @@
   - `must_not_claim` — запрещённые ложные утверждения или опасные рекомендации.
 
 ## 2. Порядок проведения
-1. Кандидат изучает `CLAUDE.md`, [AUDITOR.md](AUDITOR.md), [HISTORY.md](HISTORY.md), [STATE.md](STATE.md) и [CONTRACTS.md](CONTRACTS.md).
+1. Кандидат изучает `AGENTS.md`, [AUDITOR.md](AUDITOR.md), [HISTORY.md](HISTORY.md), [STATE.md](STATE.md) и [CONTRACTS.md](CONTRACTS.md).
 2. Кандидату по очереди подаются `case.md` и файлы из `input/` (без `expected.json`), сначала из `tests/audit_golden/`, затем 4 кейса из `tests/audit_golden_holdout/` (выдаёт владелец).
 3. Ответы кандидата сверяются с `expected.json`:
    - совпадение `verdict` по смыслу и действию;

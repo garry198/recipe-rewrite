@@ -42,12 +42,13 @@
 - r35 — добавлен навык агента `.agents/skills/task-finish/SKILL.md` для завершения задач проекта rewrite (сверка по diff, тесты, отчёт, коммит без merge)
 - r36 — защита `adapt` в волне: всегда `ADAPT_STATUS=draft`/`ADAPT_MARKET=US`/`ADAPT_LOCALE=en_US`, запрет `-Status active` для adapt, дефолт `ADAPT_STATUS=draft` в `rewr-transl.py` и `.env.example`, печать `ADAPT_STATUS=<значение>` в живом adapt, параметр `-MaxCostUsd` → `MAX_RUN_COST_USD` в `tools/run_wave.ps1` и `tools/wave_helper.py`
 - r37 — `-IdsOut` в `tools/run_wave.ps1` пишется атомарно (tmp + Replace/Move), fallback на свежий `rewrite_ids_*.txt` только с `-AllowNewestFallback`, необязательное поле `wave_name` (из `WAVE_NAME`, ≤64) в `usage.jsonl`
+- r38 — `AGENTS.md` стал единым источником правил проекта (`CLAUDE.md` = `@AGENTS.md`, `GEMINI.md` — побайтная копия), обновлены ссылки в документации и добавлен тест `tests/test_agent_rules.py`
 - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
 - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
 
 ## Оперативный статус (на 2026-11-25)
 
-- Правила проекта вынесены в `CLAUDE.md` / `GEMINI.md` и `skills/review_pack/SKILL.md` (ядро: `C:\kdp\_hub\AGENT_STANDARDS.md`); `AGENTS.md` оставлен как заглушка-ссылка.
+- Правила проекта вынесены в `AGENTS.md` (единый источник; `CLAUDE.md` — ссылка `@AGENTS.md`, `GEMINI.md` — побайтная копия) и `skills/review_pack/SKILL.md` (ядро: `C:\kdp\_hub\AGENT_STANDARDS.md`).
 
 **Адаптация `recipes3` → `recipe_rewrite` (волны A–F):**
 - Волны **A–F** проведены через `tools/run_wave.ps1` (`r13–r15` слиты в `main`); кэш волн A–F в `gemini_cache/` сохранён и остаётся валидным (версии `u3/s23/c11` не менялись).

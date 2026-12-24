@@ -25,4 +25,5 @@ Claude проверяет не только код, но и: не выросла
   - **Внимание:** оператор `>` и `Tee-Object` в PowerShell 5.1 по умолчанию пишут в **UTF-16LE**, что ломает UTF-8-инструменты и diff — для UTF-8 используйте `Out-File -Encoding utf8`.
 - **Пакет сдачи `reviews/rNN/`**: собирается `.\tools\make_review_pack.ps1 rNN` и содержит `diff.patch`, `stat.txt`, `commits.txt`, `tests.txt`, `compile.txt`, `worker_notes.md` (и при разрешении конфликта слияния — `merge_resolution.patch`).
 - **Эталонный прогон**: эталонный набор `recipes3.id` и порядок сравнения до/после описаны в [docs/REFERENCE_IDS.md](REFERENCE_IDS.md) (прогон с `DRY_RUN=1` запускает владелец; воркер API не запускает).
+- **Правила проекта**: единый источник — [AGENTS.md](../AGENTS.md); `CLAUDE.md` — ссылка на него (`@AGENTS.md`), `GEMINI.md` — побайтная копия.
 - **Обмен между проектами**: через `C:\kdp\_hub\inbox\<кому>\` по `PROTOCOL.md` (см. [AGENTS.md](../AGENTS.md)).
