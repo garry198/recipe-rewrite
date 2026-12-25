@@ -23,6 +23,7 @@
     "tests\test_translate_wave.py",
     "tests\test_translate_preflight.py",
     "tests\test_audit_golden.py",
+    "tests\test_r44_pricing_v2.py",
     "tests\test_hub_ledger.py",
     "tests\test_deepseek_pilot.py",
     "tests\test_agent_rules.py"

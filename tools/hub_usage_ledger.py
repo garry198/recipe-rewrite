@@ -152,6 +152,7 @@ def estimate_prompt_cost_usd(
     *,
     pricing_path: str | Path | None = None,
     logger: logging.Logger | None = None,
+    now: datetime | None = None,
 ) -> tuple[float | None, bool]:
     """Оценивает стоимость запроса по длине промпта (~4 символа на токен, выход ~0.5 входа)."""
     if pricing_table is not None:
@@ -159,7 +160,7 @@ def estimate_prompt_cost_usd(
             return None, False
         in_price, out_price = pricing_table[model_name]
     else:
-        pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
+        pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger, now=now)
         if not pricing["pricing_known"]:
             return None, False
         in_price = float(pricing["input_usd_per_1m"])

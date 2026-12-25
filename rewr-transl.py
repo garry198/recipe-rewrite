@@ -1302,9 +1302,12 @@ class SessionCostTracker:
     ) -> str:
         import uuid as _uuid
         aid = str(attempt_id).strip() if attempt_id else str(_uuid.uuid4())
+        from datetime import timezone
         from tools.hub_usage_ledger import estimate_prompt_cost_usd
-        est_cost, known = estimate_prompt_cost_usd(prompt_text, model_name, logger=LOGGER)
+        instant = datetime.now(timezone.utc)
+        est_cost, known = estimate_prompt_cost_usd(prompt_text, model_name, logger=LOGGER, now=instant)
         self._record_hub_usage(
+            timestamp=instant,
             model_name=model_name,
             prompt=0,
             cached=0,

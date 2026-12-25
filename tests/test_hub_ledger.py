@@ -804,7 +804,7 @@ class TestHubUsageLedger(unittest.TestCase):
             self.assertIsNone(ev_unk["estimated_cost_usd"])
             self.assertIsNone(ev_unk["cost_usd_tokens"])
 
-    def test_pricing_json_missing_or_broken_falls_back_with_warning(self) -> None:
+    def test_pricing_json_missing_or_broken_unknown_with_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             missing_pricing = tmp_path / "missing_pricing.json"
@@ -813,9 +813,9 @@ class TestHubUsageLedger(unittest.TestCase):
 
             p_missing = get_model_pricing("gemini-3.8-flash", logger=self.logger)
             self.assertIs(p_missing["pricing_known"], False)
-            self.assertEqual(p_missing["input_usd_per_1m"], 0.75)
-            self.assertEqual(p_missing["output_usd_per_1m"], 3.75)
-            self.assertEqual(p_missing["cached_input_usd_per_1m"], 0.075)
+            self.assertIsNone(p_missing["input_usd_per_1m"])
+            self.assertIsNone(p_missing["output_usd_per_1m"])
+            self.assertIsNone(p_missing["cached_input_usd_per_1m"])
             warnings = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
             self.assertTrue(any("pricing.json" in m for m in warnings))
 
@@ -840,8 +840,8 @@ class TestHubUsageLedger(unittest.TestCase):
                 total_token_count=2500,
             )
             cost = tracker.add_usage(usage_meta, "gemini-3.8-flash", recipe_ids=[55], batch_no=1)
-            # (1800 * 0.75 + 200 * 0.075 + 500 * 3.75) / 1e6 = 0.00324
-            self.assertAlmostEqual(cost, 0.00324, places=6)
+            self.assertEqual(cost, 0.0)
+            self.assertIsNone(json.loads(ledger_path.read_text(encoding="utf-8"))["estimated_cost_usd"])
             warnings2 = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
             self.assertTrue(any("pricing.json" in m for m in warnings2))
 
