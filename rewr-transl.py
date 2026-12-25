@@ -3170,6 +3170,9 @@ def check_wave_quota(
 
 def main() -> int:
     validate_locale_env_sync()
+    if DRY_RUN and not get_model_pricing(ACTIVE_MODEL, logger=LOGGER)["pricing_known"]:
+        LOGGER.warning("DRY_RUN: цена неизвестна, пропускаю вызовы API")
+        return 0
     is_rewrite_pipeline = APP_MODE in ("rewrite", "adapt")
     if APP_MODE == "adapt":
         adapt_ids_list = parse_rewrite_ids(ADAPT_IDS_RAW)

@@ -373,7 +373,7 @@ def build_usage_event(
     cached_tok = int(cached_content_tokens or 0)
     billable_in = max(0, in_tok - cached_tok)
     instant = timestamp or datetime.now(timezone.utc)
-    ts = instant.isoformat(timespec="seconds") if isinstance(instant, datetime) else instant
+    ts = instant if isinstance(instant, str) else instant.isoformat(timespec="seconds")
     try:
         amount, pricing_known = pricing_rates.price_event(
             load_pricing_config(pricing_path), model, ts, in_tok, cached_tok,
