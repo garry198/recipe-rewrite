@@ -195,7 +195,11 @@ _COOK_METHOD = re.compile(
     r"blanch|microwave|heat|brown|opaque|pink|flak(?:e|es))\b", re.I,
 )
 _FAHRENHEIT = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*(?:°\s*|degrees?\s*)?F(?:ahrenheit)?\b", re.I)
-_SOFT_YOLK = re.compile(r"\b(?:runny|liquid|jammy|soft[-\s]+yolks?)\b", re.I)
+_SOFT_YOLK = re.compile(
+    r"\b(?:(?:runny|liquid|jammy|soft)[-\s]+(?:egg\s+)?yolks?|"
+    r"yolks?\s+(?:(?:is|are|remains?|stays?)\s+)?(?:still\s+)?(?:runny|liquid|jammy|soft)|"
+    r"(?:runny|jammy)\s+eggs?)\b", re.I,
+)
 
 
 def safety_temp_check(ingredients: str, instructions: str) -> list[str]:

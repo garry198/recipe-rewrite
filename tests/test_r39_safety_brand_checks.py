@@ -48,6 +48,8 @@ class WarningTests(unittest.TestCase):
         for temp in (160, 165):
             self.assertTrue(safety_temp_check("egg", f"Cook to {temp}°F for a runny yolk."))
         self.assertFalse(safety_temp_check("egg", "Cook to 159°F for a runny yolk."))
+        for phrase in ("liquid yolk", "soft-yolk", "jammy eggs", "yolks are still runny"):
+            self.assertTrue(safety_temp_check("eggs", f"Cook to 160°F for {phrase}."))
 
     def test_unrelated_descriptions(self):
         for phrase in ("reduce the liquid", "avoid a runny sauce", "add jammy onions"):
@@ -124,4 +126,4 @@ class WarningTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(testRunner=unittest.TextTestRunner(stream=sys.stdout, verbosity=2))
