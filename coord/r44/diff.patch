@@ -1,0 +1,569 @@
+diff --git a/docs/STATE.md b/docs/STATE.md
+index 39f3870..13ee854 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -14,6 +14,7 @@
+ 3. Кэш — JSON с ключом по хэшу промпта: любая правка текста промпта обнуляет кэш.
+ 
+ ## Дорожная карта (порядок)
++- r44 — тарифы v2 по времени события, остановка платных запросов без цены и запись usage.jsonl через общую блокировку.
+ - r01 — инвентаризация БД и контрактов (без кода) (**слита** в `main`)
+ - r02 — промпт v3_5 как дефолт (дубликат v3_6 удалён), порог масштабирования 8, тесты (**слита** в `main`)
+ - r03 — дизайн-документ «локали как данные» (`locales/fr_FR.yaml`, `de_DE.yaml`): словарь, меры, духовка, форматы записи (**слита** в `main`)
+diff --git a/rewr-transl.py b/rewr-transl.py
+index 898c506..a692a39 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -1233,6 +1233,7 @@ class SessionCostTracker:
+         pricing_period: str | None = None,
+         prompt_cache_hit_tokens: int | None = None,
+         prompt_cache_miss_tokens: int | None = None,
++        timestamp: datetime | None = None,
+     ) -> bool:
+         _build = globals().get("build_usage_event")
+         _append = globals().get("append_usage_event")
+@@ -1246,6 +1247,7 @@ class SessionCostTracker:
+             get_pricing_period() if eff_provider == "deepseek" else "standard"
+         )
+         event = _build(
++            timestamp=timestamp,
+             run_id=self.run_ts,
+             app_mode=self.app_mode,
+             model=model_name,
+@@ -1300,27 +1302,12 @@ class SessionCostTracker:
+     ) -> str:
+         import uuid as _uuid
+         aid = str(attempt_id).strip() if attempt_id else str(_uuid.uuid4())
+-        if getattr(self, "provider", "gemini") == "deepseek":
+-            ds_pr = get_deepseek_pricing(model_name, logger=LOGGER)
+-            known = bool(ds_pr["pricing_known"])
+-            if not prompt_text:
+-                est_cost = 0.0 if known else None
+-            else:
+-                est_in = max(1, len(prompt_text) // 4)
+-                est_out = max(1, est_in // 2)
+-                est_cost = round(
+-                    (est_in * float(ds_pr["input_usd_per_1m"]) + est_out * float(ds_pr["output_usd_per_1m"])) / 1_000_000,
+-                    6,
+-                )
+-        else:
+-            _est = globals().get("estimate_prompt_cost_usd")
+-            if _est is None:
+-                try:
+-                    from tools.hub_usage_ledger import estimate_prompt_cost_usd as _est
+-                except ImportError:
+-                    from hub_usage_ledger import estimate_prompt_cost_usd as _est
+-            est_cost, known = _est(prompt_text, model_name, logger=LOGGER)
++        from datetime import timezone
++        from tools.hub_usage_ledger import estimate_prompt_cost_usd
++        instant = datetime.now(timezone.utc)
++        est_cost, known = estimate_prompt_cost_usd(prompt_text, model_name, logger=LOGGER, now=instant)
+         self._record_hub_usage(
++            timestamp=instant,
+             model_name=model_name,
+             prompt=0,
+             cached=0,
+@@ -1426,19 +1413,10 @@ class SessionCostTracker:
+         tool, total = g("tool_use_prompt_token_count"), g("total_token_count")
+         pricing = self._get_model_pricing(model_name)
+         known = bool(pricing["pricing_known"])
+-        if not known and not self._warned_unknown:
+-            LOGGER.warning(
+-                f"Модели '{model_name}' нет в pricing.json — считаю по блоку default "
+-                f"({pricing['input_usd_per_1m']}/{pricing['output_usd_per_1m']}). "
+-                "Расход может не совпадать с биллингом: добавьте цены модели в pricing.json."
+-            )
+-            self._warned_unknown = True
+-        input_price = float(pricing["input_usd_per_1m"])
+-        output_price = float(pricing["output_usd_per_1m"])
+-        cached_price = float(pricing["cached_input_usd_per_1m"])
+-        billable_input = max(0, prompt - cached)
++        input_price = pricing["input_usd_per_1m"]
++        output_price = pricing["output_usd_per_1m"]
+         billed_output = max(total - prompt, cand + thoughts + tool)
+-        cost = (billable_input * input_price + cached * cached_price + billed_output * output_price) / 1_000_000
++        cost = pricing["rate"].cost(prompt, cached, billed_output) if known else 0.0
+         if total and total != prompt + cand + thoughts + tool:
+             LOGGER.warning(f"usage: total={total} != prompt+candidates+thoughts+tool={prompt + cand + thoughts + tool}; "
+                            f"считаю output как total-prompt={total - prompt}")
+@@ -1462,6 +1440,7 @@ class SessionCostTracker:
+         except OSError:
+             pass
+         self._record_hub_usage(
++            timestamp=pricing["timestamp"],
+             model_name=model_name,
+             prompt=prompt,
+             cached=cached,
+@@ -1508,10 +1487,9 @@ class SessionCostTracker:
+         total = int(getattr(ds_usage, "total_tokens", 0) or (prompt + cand))
+         pricing = get_deepseek_pricing(model_name, now=now, logger=LOGGER)
+         known = bool(pricing["pricing_known"])
+-        input_price = float(pricing["input_usd_per_1m"])
+-        output_price = float(pricing["output_usd_per_1m"])
+-        cached_price = float(pricing["cached_input_usd_per_1m"])
+-        cost = (miss * input_price + hit * cached_price + cand * output_price) / 1_000_000
++        input_price = pricing["input_usd_per_1m"]
++        output_price = pricing["output_usd_per_1m"]
++        cost = pricing["rate"].cost(prompt, hit, cand) if known else 0.0
+         self.requests += 1
+         self.input_tokens += prompt
+         self.output_tokens += cand
+@@ -1532,6 +1510,7 @@ class SessionCostTracker:
+         except OSError:
+             pass
+         self._record_hub_usage(
++            timestamp=pricing["timestamp"],
+             model_name=model_name,
+             prompt=prompt,
+             cached=hit,
+@@ -3151,6 +3130,8 @@ def check_wave_quota(
+     Возвращает True, если запуск разрешён (остаток >= оценки, или передан ignore_quota, или quota_state.json недоступен).
+     """
+     log = logger or LOGGER
++    if not get_model_pricing(model_name, logger=log)["pricing_known"]:
++        return DRY_RUN
+     if (provider or "gemini").strip().lower() != "gemini":
+         return True
+     _calc = globals().get("calculate_remaining_quota_usd")
+@@ -3170,6 +3151,8 @@ def check_wave_quota(
+     l_path = tracker.hub_ledger_path if tracker is not None else None
+     remaining = _calc(quota_state_path=q_path, ledger_path=l_path, logger=log)
+     wave_est = _est_wave(total_recipes, model_name, logger=log)
++    if wave_est is None:
++        return DRY_RUN
+     if remaining is None:
+         return True
+     log.info(f"Остаток лимита Gemini: ${remaining:.4f}, оценка волны: ${wave_est:.4f}")
+@@ -3190,6 +3173,9 @@ def check_wave_quota(
+ 
+ def main() -> int:
+     validate_locale_env_sync()
++    if DRY_RUN and not get_model_pricing(ACTIVE_MODEL, logger=LOGGER)["pricing_known"]:
++        LOGGER.warning("DRY_RUN: цена неизвестна, пропускаю вызовы API")
++        return 0
+     is_rewrite_pipeline = APP_MODE in ("rewrite", "adapt")
+     if APP_MODE == "adapt":
+         adapt_ids_list = parse_rewrite_ids(ADAPT_IDS_RAW)
+@@ -3585,6 +3571,8 @@ def main() -> int:
+                         call_elapsed_by_resp: dict[int, float] = {}
+ 
+                         def _timed_generate(pt: str):
++                            if not get_model_pricing(ACTIVE_MODEL, logger=LOGGER)["pricing_known"]:
++                                raise RuntimeError(f"{ACTIVE_MODEL}: цена неизвестна, вызов API отменён")
+                             t0 = time.monotonic()
+                             if LLM_PROVIDER == "deepseek":
+                                 assert ds_client is not None
+diff --git a/tests/test_hub_ledger.py b/tests/test_hub_ledger.py
+index 712f2eb..3e95d0b 100644
+--- a/tests/test_hub_ledger.py
++++ b/tests/test_hub_ledger.py
+@@ -804,7 +804,7 @@ class TestHubUsageLedger(unittest.TestCase):
+             self.assertIsNone(ev_unk["estimated_cost_usd"])
+             self.assertIsNone(ev_unk["cost_usd_tokens"])
+ 
+-    def test_pricing_json_missing_or_broken_falls_back_with_warning(self) -> None:
++    def test_pricing_json_missing_or_broken_unknown_with_warning(self) -> None:
+         with tempfile.TemporaryDirectory() as tmp:
+             tmp_path = Path(tmp)
+             missing_pricing = tmp_path / "missing_pricing.json"
+@@ -813,9 +813,9 @@ class TestHubUsageLedger(unittest.TestCase):
+ 
+             p_missing = get_model_pricing("gemini-3.8-flash", logger=self.logger)
+             self.assertIs(p_missing["pricing_known"], False)
+-            self.assertEqual(p_missing["input_usd_per_1m"], 0.75)
+-            self.assertEqual(p_missing["output_usd_per_1m"], 3.75)
+-            self.assertEqual(p_missing["cached_input_usd_per_1m"], 0.075)
++            self.assertIsNone(p_missing["input_usd_per_1m"])
++            self.assertIsNone(p_missing["output_usd_per_1m"])
++            self.assertIsNone(p_missing["cached_input_usd_per_1m"])
+             warnings = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+             self.assertTrue(any("pricing.json" in m for m in warnings))
+ 
+@@ -840,8 +840,8 @@ class TestHubUsageLedger(unittest.TestCase):
+                 total_token_count=2500,
+             )
+             cost = tracker.add_usage(usage_meta, "gemini-3.8-flash", recipe_ids=[55], batch_no=1)
+-            # (1800 * 0.75 + 200 * 0.075 + 500 * 3.75) / 1e6 = 0.00324
+-            self.assertAlmostEqual(cost, 0.00324, places=6)
++            self.assertEqual(cost, 0.0)
++            self.assertIsNone(json.loads(ledger_path.read_text(encoding="utf-8"))["estimated_cost_usd"])
+             warnings2 = [r.getMessage() for r in self.handler.records if r.levelno == logging.WARNING]
+             self.assertTrue(any("pricing.json" in m for m in warnings2))
+ 
+diff --git a/tests/test_r44_pricing_v2.py b/tests/test_r44_pricing_v2.py
+new file mode 100644
+index 0000000..30501a9
+--- /dev/null
++++ b/tests/test_r44_pricing_v2.py
+@@ -0,0 +1,83 @@
++"""Offline tariff and ledger integration."""
++import json
++import logging
++import os
++import shutil
++import tempfile
++import unittest
++from concurrent.futures import ThreadPoolExecutor
++from datetime import datetime
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++from test_hub_ledger import _load_tracker_and_retries
++from tools import hub_usage_ledger as hub
++
++MODEL = "gemini-3.8-flash"
++
++
++class PricingV2(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.root = Path(tmp.name)
++        path = self.root / "pricing.json"
++        shutil.copyfile(hub.DEFAULT_HUB_PRICING_PATH, path)
++        self.log = self.root / "usage.jsonl"
++        self.enterContext(patch.dict(os.environ, HUB_PRICING_PATH=str(path),
++                                     HUB_USAGE_LEDGER=str(self.log), HUB_QUOTA_STATE=""))
++        self.ns = _load_tracker_and_retries(logging.getLogger("r44"))
++        self.tracker = self.ns["SessionCostTracker"]()
++        self.tracker.USAGE_LOG = self.root / "usage.csv"
++        self.addCleanup(hub.clear_pricing_cache)
++
++    def test_boundary_and_budget(self):
++        usage = SimpleNamespace(prompt_token_count=1000000, total_token_count=1000000)
++        for ts, expected in [("2027-01-01T07:59:59Z", 0.75), ("2027-01-01T08:00:00Z", 1.5)]:
++            with patch.object(hub, "datetime", wraps=datetime) as clock:
++                clock.now.return_value = datetime.fromisoformat(ts)
++                tracker = self.ns["SessionCostTracker"]()
++                tracker.USAGE_LOG = self.tracker.USAGE_LOG
++                tracker.add_usage(usage, MODEL, recipe_ids=[1], batch_no=1)
++                self.assertEqual(tracker.total_cost_usd, expected)
++                self.assertEqual(self.ns["check_cost_limit"](tracker.total_cost_usd, 1), expected > 1)
++                self.assertAlmostEqual(hub.estimate_wave_cost_usd(1000, MODEL), expected * 3.5)
++        events = [json.loads(line) for line in self.log.read_text().splitlines()]
++        self.assertEqual([e["estimated_cost_usd"] for e in events], [0.75, 1.5])
++
++    def test_event_reprices_supplied_amount(self):
++        for ts, expected in [("2027-01-01T09:59:59+02:00", 0.75),
++                             ("2027-01-01T10:00:00+02:00", 1.5)]:
++            event = hub.build_usage_event(
++                timestamp=ts, model=MODEL, run_id="test", app_mode="adapt",
++                thinking_level=None, input_tokens=1000000, cached_content_tokens=0,
++                tool_use_prompt_tokens=0, answer_tokens=0, thinking_tokens=0,
++                billable_output_tokens=0, total_tokens=1000000, cost_usd=99,
++                pricing_known=False, pricing_source=None, recipe_ids=[1], account="", key_fp="",
++            )
++            self.assertEqual(event["timestamp"], ts)
++            self.assertEqual(event["estimated_cost_usd"], expected)
++
++    def test_unknown(self):
++        for name in ("unknown", "default"):
++            self.assertIsNone(hub.estimate_wave_cost_usd(1, name))
++            self.assertEqual(hub.estimate_prompt_cost_usd("abcd", name), (None, False))
++            for dry in (False, True):
++                self.ns["DRY_RUN"] = dry
++                self.assertEqual(self.ns["check_wave_quota"](1, name, ignore_quota=True,
++                                                            tracker=self.tracker), dry)
++
++    def test_locked_append(self):
++        with patch.object(hub.ledger_lock, "append_jsonl_locked",
++                          wraps=hub.ledger_lock.append_jsonl_locked) as append:
++            with ThreadPoolExecutor(2) as pool:
++                self.assertTrue(all(pool.map(hub.append_usage_event, [{"i": i} for i in range(30)])))
++            os.environ["HUB_USAGE_LEDGER"] = ""
++            self.assertFalse(hub.append_usage_event({}))
++            self.assertEqual(append.call_count, 30)
++        self.assertEqual(sorted(json.loads(s)["i"] for s in self.log.read_text().splitlines()), list(range(30)))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/hub_usage_ledger.py b/tools/hub_usage_ledger.py
+index a5f758b..4ec25d7 100644
+--- a/tools/hub_usage_ledger.py
++++ b/tools/hub_usage_ledger.py
+@@ -11,12 +11,17 @@ from datetime import datetime, timezone
+ from pathlib import Path
+ from typing import Any, Sequence
+ 
++import sys
++
++sys.path.insert(0, r"C:\kdp\shared")
++import ledger_lock
++import pricing_rates
++
+ DEFAULT_HUB_USAGE_LEDGER = r"C:\kdp\_hub\api_usage\usage.jsonl"
+ DEFAULT_HUB_QUOTA_STATE = r"C:\kdp\_hub\api_usage\quota_state.json"
+ DEFAULT_HUB_PRICING_PATH = r"C:\kdp\_hub\api_usage\pricing.json"
+ SCHEMA_VERSION = 1
+ VALID_EVENT_STATUSES = ("attempt", "ok", "error", "spend_cap_reached")
+-FALLBACK_PRICING_USD_PER_MILLION: tuple[float, float, float] = (0.75, 3.75, 0.075)
+ PRICING_SOURCE_NAME = "pricing.json"
+ _PRICING_CACHE: dict[str, dict[str, Any]] = {}
+ 
+@@ -75,84 +80,36 @@ def load_pricing_config(
+     pricing_path: str | Path | None = None,
+     logger: logging.Logger | None = None,
+ ) -> dict[str, Any]:
+-    """Читает и кэширует тарифы из pricing.json; при ошибке логирует WARNING и откатывается на 0.75/3.75."""
+-    log = logger or logging.getLogger(__name__)
+-    p_path = resolve_hub_pricing_path(pricing_path)
+-    cache_key = str(p_path) if p_path is not None else "__DISABLED__"
+-    cached = _PRICING_CACHE.get(cache_key)
+-    if cached is not None:
+-        return cached
+-
+-    fallback = {
+-        "models": {},
+-        "default": FALLBACK_PRICING_USD_PER_MILLION,
+-        "from_file": False,
+-        "source": None,
+-    }
+-    if p_path is None:
+-        log.warning("Путь к pricing.json отключён — использую тарифы по умолчанию (0.75/3.75, cached=10%).")
+-        _PRICING_CACHE[cache_key] = fallback
+-        return fallback
+-
+-    try:
+-        raw = json.loads(p_path.read_text(encoding="utf-8"))
+-        if not isinstance(raw, dict):
+-            raise ValueError("ожидался JSON-объект")
+-        raw_models = raw.get("models")
+-        if not isinstance(raw_models, dict) or not raw_models:
+-            raise ValueError("отсутствует или пуст блок 'models'")
+-        models: dict[str, tuple[float, float, float]] = {}
+-        raw_entries: dict[str, dict[str, Any]] = {}
+-        for m_name, entry in raw_models.items():
+-            if not isinstance(entry, dict):
+-                raise ValueError(f"некорректная запись модели {m_name!r}")
+-            in_p = float(entry["input_usd_per_1m"])
+-            out_p = float(entry["output_usd_per_1m"])
+-            raw_cached = entry.get("cached_input_usd_per_1m")
+-            cached_p = float(raw_cached) if raw_cached is not None else round(in_p * 0.1, 6)
+-            models[str(m_name)] = (in_p, out_p, cached_p)
+-            raw_entries[str(m_name)] = entry
+-    except (OSError, ValueError, KeyError, TypeError) as exc:
+-        log.warning(
+-            f"Не удалось загрузить pricing.json ({p_path}): {exc} — "
+-            "использую тарифы по умолчанию (0.75/3.75, cached=10%)."
+-        )
+-        _PRICING_CACHE[cache_key] = fallback
+-        return fallback
+-
+-    cfg = {
+-        "models": models,
+-        "raw_entries": raw_entries,
+-        "default": models.get("default", FALLBACK_PRICING_USD_PER_MILLION),
+-        "from_file": True,
+-        "source": PRICING_SOURCE_NAME,
+-    }
+-    _PRICING_CACHE[cache_key] = cfg
+-    return cfg
++    path = resolve_hub_pricing_path(pricing_path)
++    if path is None:
++        return {}
++    key = str(path)
++    if key not in _PRICING_CACHE:
++        try:
++            _PRICING_CACHE[key] = pricing_rates.load_pricing(path)
++        except (OSError, ValueError, KeyError, TypeError) as exc:
++            (logger or logging.getLogger(__name__)).warning("pricing.json: %s", exc)
++            return {}
++    return _PRICING_CACHE[key]
+ 
+ 
+-def get_model_pricing(
+-    model_name: str,
+-    pricing_path: str | Path | None = None,
+-    logger: logging.Logger | None = None,
+-) -> dict[str, Any]:
+-    """Возвращает тарифы модели из pricing.json (или default/откат) и метаданные pricing_known/source/valid_until."""
+-    cfg = load_pricing_config(pricing_path=pricing_path, logger=logger)
+-    models = cfg["models"]
+-    if cfg["from_file"] and model_name in models and model_name != "default":
+-        in_p, out_p, cached_p = models[model_name]
+-        known = True
+-        source = cfg["source"]
+-    else:
+-        in_p, out_p, cached_p = cfg["default"]
+-        known = False
+-        source = None
++def get_model_pricing(model_name, pricing_path=None, logger=None, *, now=None):
++    instant = now or datetime.now(timezone.utc)
++    cfg = load_pricing_config(pricing_path, logger)
++    try:
++        rate = pricing_rates.select_rate(cfg, model_name, instant)
++    except (ValueError, KeyError, TypeError, AttributeError):
++        rate = None
++    if rate is None:
++        (logger or logging.getLogger(__name__)).warning("%s: цена неизвестна", model_name)
+     return {
+-        "input_usd_per_1m": in_p,
+-        "output_usd_per_1m": out_p,
+-        "cached_input_usd_per_1m": cached_p,
+-        "pricing_known": known,
+-        "pricing_source": source,
++        "timestamp": instant,
++        "rate": rate,
++        "input_usd_per_1m": rate.input_usd_per_1m if rate else None,
++        "output_usd_per_1m": rate.output_usd_per_1m if rate else None,
++        "cached_input_usd_per_1m": rate.cached_input_usd_per_1m if rate else None,
++        "pricing_known": rate is not None,
++        "pricing_source": PRICING_SOURCE_NAME if rate else None,
+         "pricing_valid_until": None,
+     }
+ 
+@@ -183,29 +140,9 @@ def get_deepseek_pricing(
+     logger: logging.Logger | None = None,
+ ) -> dict[str, Any]:
+     """Возвращает тарифы DeepSeek (peak / off_peak) из pricing.json."""
+-    period = get_pricing_period(now)
+-    cfg = load_pricing_config(pricing_path=pricing_path, logger=logger)
+-    base = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
+-    raw_entries = cfg.get("raw_entries") or {}
+-    entry = raw_entries.get(model_name) if cfg.get("from_file") else None
+-    section = entry.get(period) if isinstance(entry, dict) else None
+-    if isinstance(section, dict):
+-        in_p = float(section.get("input_usd_per_1m", base["input_usd_per_1m"]))
+-        out_p = float(section.get("output_usd_per_1m", base["output_usd_per_1m"]))
+-        cached_p = float(section.get("cached_input_usd_per_1m", base["cached_input_usd_per_1m"]))
+-    else:
+-        in_p = float(base["input_usd_per_1m"])
+-        out_p = float(base["output_usd_per_1m"])
+-        cached_p = float(base["cached_input_usd_per_1m"])
+-    return {
+-        "input_usd_per_1m": in_p,
+-        "output_usd_per_1m": out_p,
+-        "cached_input_usd_per_1m": cached_p,
+-        "pricing_period": period,
+-        "pricing_known": bool(base["pricing_known"]),
+-        "pricing_source": base["pricing_source"],
+-        "pricing_valid_until": base["pricing_valid_until"],
+-    }
++    pricing = get_model_pricing(model_name, pricing_path, logger, now=now)
++    pricing["pricing_period"] = get_pricing_period(pricing["timestamp"])
++    return pricing
+ 
+ 
+ def estimate_prompt_cost_usd(
+@@ -215,6 +152,7 @@ def estimate_prompt_cost_usd(
+     *,
+     pricing_path: str | Path | None = None,
+     logger: logging.Logger | None = None,
++    now: datetime | None = None,
+ ) -> tuple[float | None, bool]:
+     """Оценивает стоимость запроса по длине промпта (~4 символа на токен, выход ~0.5 входа)."""
+     if pricing_table is not None:
+@@ -222,7 +160,7 @@ def estimate_prompt_cost_usd(
+             return None, False
+         in_price, out_price = pricing_table[model_name]
+     else:
+-        pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
++        pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger, now=now)
+         if not pricing["pricing_known"]:
+             return None, False
+         in_price = float(pricing["input_usd_per_1m"])
+@@ -242,17 +180,18 @@ def estimate_wave_cost_usd(
+     *,
+     pricing_path: str | Path | None = None,
+     logger: logging.Logger | None = None,
+-) -> float:
++) -> float | None:
+     """Оценивает стоимость волны по числу рецептов и тарифам модели."""
+     if recipe_count <= 0:
+         return 0.0
+     if pricing_table is not None:
+-        in_price, out_price = pricing_table.get(
+-            model_name,
+-            (FALLBACK_PRICING_USD_PER_MILLION[0], FALLBACK_PRICING_USD_PER_MILLION[1]),
+-        )
++        if model_name not in pricing_table:
++            return None
++        in_price, out_price = pricing_table[model_name]
+     else:
+         pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
++        if not pricing["pricing_known"]:
++            return None
+         in_price = float(pricing["input_usd_per_1m"])
+         out_price = float(pricing["output_usd_per_1m"])
+     est_in = 1500 * int(recipe_count)
+@@ -424,6 +363,8 @@ def build_usage_event(
+     pricing_period: str = "standard",
+     prompt_cache_hit_tokens: int | None = None,
+     prompt_cache_miss_tokens: int | None = None,
++    timestamp: datetime | str | None = None,
++    pricing_path: str | Path | None = None,
+ ) -> dict[str, Any]:
+     """Формирует событие реестра usage.jsonl формата schema_version 1."""
+     status_clean = (status or "ok").strip().lower()
+@@ -432,7 +373,19 @@ def build_usage_event(
+     in_tok = int(input_tokens or 0)
+     cached_tok = int(cached_content_tokens or 0)
+     billable_in = max(0, in_tok - cached_tok)
+-    cost_val = round(float(cost_usd), 6) if (pricing_known and cost_usd is not None) else None
++    instant = timestamp or datetime.now(timezone.utc)
++    ts = instant if isinstance(instant, str) else instant.isoformat(timespec="seconds")
++    try:
++        amount, pricing_known = pricing_rates.price_event(
++            load_pricing_config(pricing_path), model, ts, in_tok, cached_tok,
++            int(billable_output_tokens or 0),  # already includes thinking
++        )
++    except (KeyError, ValueError, TypeError, AttributeError):
++        amount, pricing_known = None, False
++    if status_clean == "ok":
++        cost_usd = amount
++    pricing_source = PRICING_SOURCE_NAME if pricing_known else None
++    cost_val = round(cost_usd, 6) if pricing_known and cost_usd is not None else None
+     elapsed_val = round(float(elapsed_seconds), 3) if elapsed_seconds is not None else None
+     mode_clean = (app_mode or "unknown").strip().lower()
+     tl_clean = (thinking_level or "").strip().lower() or None
+@@ -447,7 +400,7 @@ def build_usage_event(
+         "event_id": str(uuid.uuid4()),
+         "attempt_id": aid_val,
+         "status": status_clean,
+-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
++        "timestamp": ts,
+         "run_id": str(run_id or ""),
+         "consumer": "rewrite",
+         "provider": provider_clean,
+@@ -501,26 +454,9 @@ def append_usage_event(
+     target = resolve_hub_ledger_path(ledger_path)
+     if target is None:
+         return False
+-
+-    payload = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+-    fd: int | None = None
+     try:
+-        target.parent.mkdir(parents=True, exist_ok=True)
+-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+-        if hasattr(os, "O_BINARY"):
+-            flags |= os.O_BINARY
+-        fd = os.open(str(target), flags, 0o666)
+-        written = os.write(fd, payload)
+-        if written != len(payload):
+-            log.warning(f"Неполная запись в общий реестр {target}: записано {written} из {len(payload)} байт")
+-            return False
++        ledger_lock.append_jsonl_locked(target, event)
+         return True
+     except OSError as exc:
+         log.warning(f"Не удалось записать событие в общий реестр {target}: {exc}")
+         return False
+-    finally:
+-        if fd is not None:
+-            try:
+-                os.close(fd)
+-            except OSError:
+-                pass
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index 446c90c..5dc08e6 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -23,6 +23,7 @@
+     "tests\test_translate_wave.py",
+     "tests\test_translate_preflight.py",
+     "tests\test_audit_golden.py",
++    "tests\test_r44_pricing_v2.py",
+     "tests\test_hub_ledger.py",
+     "tests\test_deepseek_pilot.py",
+     "tests\test_agent_rules.py"

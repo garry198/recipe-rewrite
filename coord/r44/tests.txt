@@ -1,0 +1,65 @@
+﻿...unknown: цена неизвестна
+
+unknown: цена неизвестна
+
+unknown: цена неизвестна
+
+unknown: цена неизвестна
+
+default: цена неизвестна
+
+default: цена неизвестна
+
+default: цена неизвестна
+
+default: цена неизвестна
+
+.
+
+----------------------------------------------------------------------
+
+Ran 4 tests in 0.690s
+
+
+
+OK
+
+test_adapt_force_does_not_bypass_quota_while_ignore_quota_does (__main__.TestHubUsageLedger.test_adapt_force_does_not_bypass_quota_while_ignore_quota_does) ... ok
+
+test_attempt_and_error_with_retry_new_attempt_id (__main__.TestHubUsageLedger.test_attempt_and_error_with_retry_new_attempt_id) ... ok
+
+test_attempt_and_ok_on_successful_call (__main__.TestHubUsageLedger.test_attempt_and_ok_on_successful_call) ... ok
+
+test_dec05_fixture_cost_recalculates_to_068 (__main__.TestHubUsageLedger.test_dec05_fixture_cost_recalculates_to_068) ... ok
+
+test_env_path_resolution (__main__.TestHubUsageLedger.test_env_path_resolution) ... ok
+
+test_failed_429_and_503_recorded_with_zero_tokens (__main__.TestHubUsageLedger.test_failed_429_and_503_recorded_with_zero_tokens) ... ok
+
+test_pricing_json_env_custom_rates_cached_and_unknown_default (__main__.TestHubUsageLedger.test_pricing_json_env_custom_rates_cached_and_unknown_default) ... ok
+
+test_pricing_json_missing_or_broken_unknown_with_warning (__main__.TestHubUsageLedger.test_pricing_json_missing_or_broken_unknown_with_warning) ... pricing.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+
+ok
+
+test_quota_balance_calculation_from_fixtures (__main__.TestHubUsageLedger.test_quota_balance_calculation_from_fixtures) ... ok
+
+test_spend_cap_reached_stops_without_retries_and_summary (__main__.TestHubUsageLedger.test_spend_cap_reached_stops_without_retries_and_summary) ... ok
+
+test_success_event_schema_types_and_no_secret (__main__.TestHubUsageLedger.test_success_event_schema_types_and_no_secret) ... ok
+
+test_unavailable_path_logs_warning_without_crashing (__main__.TestHubUsageLedger.test_unavailable_path_logs_warning_without_crashing) ... ok
+
+test_unavailable_quota_state_logs_warning_without_crashing (__main__.TestHubUsageLedger.test_unavailable_quota_state_logs_warning_without_crashing) ... ok
+
+test_unknown_model_marks_pricing_unknown (__main__.TestHubUsageLedger.test_unknown_model_marks_pricing_unknown) ... ok
+
+
+
+----------------------------------------------------------------------
+
+Ran 14 tests in 0.913s
+
+
+
+OK
