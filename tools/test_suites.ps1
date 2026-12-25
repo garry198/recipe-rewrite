@@ -19,6 +19,7 @@
     "tests\test_adapt_safety.py",
     "tests\test_brand_cleanup.py",
     "tests\test_name_normalize.py",
+    "tests\test_r41_clean_titles.py",
     "tests\test_translate_wave.py",
     "tests\test_translate_preflight.py",
     "tests\test_audit_golden.py",
