@@ -1233,6 +1233,7 @@ class SessionCostTracker:
         pricing_period: str | None = None,
         prompt_cache_hit_tokens: int | None = None,
         prompt_cache_miss_tokens: int | None = None,
+        timestamp: datetime | None = None,
     ) -> bool:
         _build = globals().get("build_usage_event")
         _append = globals().get("append_usage_event")
@@ -1246,6 +1247,7 @@ class SessionCostTracker:
             get_pricing_period() if eff_provider == "deepseek" else "standard"
         )
         event = _build(
+            timestamp=timestamp,
             run_id=self.run_ts,
             app_mode=self.app_mode,
             model=model_name,
@@ -1300,26 +1302,8 @@ class SessionCostTracker:
     ) -> str:
         import uuid as _uuid
         aid = str(attempt_id).strip() if attempt_id else str(_uuid.uuid4())
-        if getattr(self, "provider", "gemini") == "deepseek":
-            ds_pr = get_deepseek_pricing(model_name, logger=LOGGER)
-            known = bool(ds_pr["pricing_known"])
-            if not prompt_text:
-                est_cost = 0.0 if known else None
-            else:
-                est_in = max(1, len(prompt_text) // 4)
-                est_out = max(1, est_in // 2)
-                est_cost = round(
-                    (est_in * float(ds_pr["input_usd_per_1m"]) + est_out * float(ds_pr["output_usd_per_1m"])) / 1_000_000,
-                    6,
-                )
-        else:
-            _est = globals().get("estimate_prompt_cost_usd")
-            if _est is None:
-                try:
-                    from tools.hub_usage_ledger import estimate_prompt_cost_usd as _est
-                except ImportError:
-                    from hub_usage_ledger import estimate_prompt_cost_usd as _est
-            est_cost, known = _est(prompt_text, model_name, logger=LOGGER)
+        from tools.hub_usage_ledger import estimate_prompt_cost_usd
+        est_cost, known = estimate_prompt_cost_usd(prompt_text, model_name, logger=LOGGER)
         self._record_hub_usage(
             model_name=model_name,
             prompt=0,
@@ -1426,19 +1410,10 @@ class SessionCostTracker:
         tool, total = g("tool_use_prompt_token_count"), g("total_token_count")
         pricing = self._get_model_pricing(model_name)
         known = bool(pricing["pricing_known"])
-        if not known and not self._warned_unknown:
-            LOGGER.warning(
-                f"Модели '{model_name}' нет в pricing.json — считаю по блоку default "
-                f"({pricing['input_usd_per_1m']}/{pricing['output_usd_per_1m']}). "
-                "Расход может не совпадать с биллингом: добавьте цены модели в pricing.json."
-            )
-            self._warned_unknown = True
-        input_price = float(pricing["input_usd_per_1m"])
-        output_price = float(pricing["output_usd_per_1m"])
-        cached_price = float(pricing["cached_input_usd_per_1m"])
-        billable_input = max(0, prompt - cached)
+        input_price = pricing["input_usd_per_1m"]
+        output_price = pricing["output_usd_per_1m"]
         billed_output = max(total - prompt, cand + thoughts + tool)
-        cost = (billable_input * input_price + cached * cached_price + billed_output * output_price) / 1_000_000
+        cost = pricing["rate"].cost(prompt, cached, billed_output) if known else 0.0
         if total and total != prompt + cand + thoughts + tool:
             LOGGER.warning(f"usage: total={total} != prompt+candidates+thoughts+tool={prompt + cand + thoughts + tool}; "
                            f"считаю output как total-prompt={total - prompt}")
@@ -1462,6 +1437,7 @@ class SessionCostTracker:
         except OSError:
             pass
         self._record_hub_usage(
+            timestamp=pricing["timestamp"],
             model_name=model_name,
             prompt=prompt,
             cached=cached,
@@ -1508,10 +1484,9 @@ class SessionCostTracker:
         total = int(getattr(ds_usage, "total_tokens", 0) or (prompt + cand))
         pricing = get_deepseek_pricing(model_name, now=now, logger=LOGGER)
         known = bool(pricing["pricing_known"])
-        input_price = float(pricing["input_usd_per_1m"])
-        output_price = float(pricing["output_usd_per_1m"])
-        cached_price = float(pricing["cached_input_usd_per_1m"])
-        cost = (miss * input_price + hit * cached_price + cand * output_price) / 1_000_000
+        input_price = pricing["input_usd_per_1m"]
+        output_price = pricing["output_usd_per_1m"]
+        cost = pricing["rate"].cost(prompt, hit, cand) if known else 0.0
         self.requests += 1
         self.input_tokens += prompt
         self.output_tokens += cand
@@ -1532,6 +1507,7 @@ class SessionCostTracker:
         except OSError:
             pass
         self._record_hub_usage(
+            timestamp=pricing["timestamp"],
             model_name=model_name,
             prompt=prompt,
             cached=hit,
