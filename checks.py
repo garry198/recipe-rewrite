@@ -184,6 +184,40 @@ def fix_safety_temps(ingredients: str, instructions: str) -> tuple[str, list[str
     return _TEMP_CTX.sub(sub, instructions), notes
 
 
+_SEAFOOD = re.compile(
+    r"\b(?:shrimps?|prawns?|salmon|cod|tilapia|halibut|scallops?|crabs?|lobsters?|"
+    r"tuna(?:\s+steaks?)?|trout|haddock|snapper|swordfish|sea bass|mussels?|clams?|"
+    r"oysters?|squid|fish(?!\s+(?:sauce|stock|oil)))\b", re.I,
+)
+_READY_SEAFOOD = re.compile(r"\b(?:cans?|canned|tinned|smoked|raw|sushi|sashimi|cooked|precooked)\b", re.I)
+_COOK_METHOD = re.compile(
+    r"\b(?:cook|boil|simmer|poach|steam|grill|broil|roast|sear|fry|bake|saut[eé]|"
+    r"blanch|microwave|heat|brown|opaque|pink|flak(?:e|es))\b", re.I,
+)
+_FAHRENHEIT = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*(?:°\s*|degrees?\s*)?F(?:ahrenheit)?\b", re.I)
+_SOFT_YOLK = re.compile(r"\b(?:runny|liquid|jammy|soft[-\s]+yolks?)\b", re.I)
+
+
+def safety_temp_check(ingredients: str, instructions: str) -> list[str]:
+    """Предупреждения по тексту метода, без исправления температур."""
+    temps = [float(t) for t in _FAHRENHEIT.findall(instructions)]
+    highest = max(temps, default=0)
+    warnings = []
+    if highest < 145 and _COOK_METHOD.search(instructions):
+        for part in re.split(r"[\n;,]", ingredients):
+            if _SEAFOOD.search(part) and not _READY_SEAFOOD.search(part):
+                warnings.append("SAFETY_TEMP: морепродукты без указания ≥145°F")
+                break
+    if not temps:
+        if _POULTRY.search(ingredients) or re.search(r"\b(?:chicken|turkey|duck)\b(?!\s+(?:stock|broth|fat))", ingredients, re.I):
+            warnings.append("SAFETY_TEMP: птица без указания 165°F")
+        if _GROUND.search(ingredients) or re.search(r"\bsausages\b", ingredients, re.I):
+            warnings.append("SAFETY_TEMP: фарш или колбаса без указания 160°F")
+    if highest >= 160 and _SOFT_YOLK.search(instructions):
+        warnings.append("SAFETY_TEMP: жидкий желток противоречит температуре ≥160°F")
+    return warnings
+
+
 # ---------- 3. Шаги подготовки из ингредиентов должны быть в методе ----------
 # Каждый ключ — «ярлык» для лога, значение — регулярка форм подготовки.
 # Важно: ищем осмысленные формы, а не просто первое слово (иначе 'pat dry'
