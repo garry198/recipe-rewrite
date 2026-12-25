@@ -128,7 +128,13 @@ def normalize_dish_name(
     if (locale or "").strip() != "en_US":
         return text
 
+    return _english_title_case(text, config_path)
+
+
+def _english_title_case(text: str, config_path: Path | None = None, *,
+                        preserve: frozenset[str] = frozenset()) -> str:
     abbreviations, small_words = load_dish_name_config(config_path)
+    abbreviations = abbreviations | preserve
 
     tokens = _TOKEN_RE.findall(text)
     out: list[str] = []
@@ -201,7 +207,9 @@ def title_cleanup(name: str, locale: str = "en_US") -> tuple[str, str]:
     text = re.sub(r"\s+,", ",", " ".join(text.split()))
     if _letter_count(text) < 2 or text.casefold() in _STOP_TITLES:
         return name, "protected"
-    return normalize_dish_name(text), " + ".join(reasons)
+    if _is_all_upper(name):
+        text = _english_title_case(text, preserve=frozenset({"GF", "AIP"}))
+    return text, " + ".join(reasons)
 
 
 def clean_dish_title(name: str, locale: str = "en_US") -> str:
