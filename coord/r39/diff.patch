@@ -1,0 +1,200 @@
+diff --git a/checks.py b/checks.py
+index 96e5321..52d16ff 100644
+--- a/checks.py
++++ b/checks.py
+@@ -7,7 +7,7 @@ import yaml
+ 
+ # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
+ # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
+-CHECKS_VERSION = "c11"
++CHECKS_VERSION = "c12"
+ 
+ 
+ # ---------- 1. Проверка количеств в ингредиентах (рерайт) ----------
+@@ -184,6 +184,66 @@ def fix_safety_temps(ingredients: str, instructions: str) -> tuple[str, list[str
+     return _TEMP_CTX.sub(sub, instructions), notes
+ 
+ 
++_SEAFOOD = re.compile(
++    r"\b(?:shrimps?|prawns?|salmon|cod|tilapia|halibut|scallops?|crabs?|lobsters?|"
++    r"tuna(?:\s+steaks?)?|trout|haddock|snapper|swordfish|sea bass|mussels?|clams?|"
++    r"oysters?|squid|fish(?!\s+(?:sauce|stock|oil)))\b", re.I,
++)
++_READY_SEAFOOD = re.compile(r"\b(?:cans?|canned|tinned|smoked|raw|sushi|sashimi|cooked|precooked)\b", re.I)
++_COOK_METHOD = re.compile(
++    r"\b(?:cook|boil|simmer|poach|steam|grill|broil|roast|sear|fry|bake|saut[eé]|"
++    r"blanch|microwave|heat|brown|opaque|pink|flak(?:e|es))\b", re.I,
++)
++_FAHRENHEIT = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*(?:°\s*|degrees?\s*)?F(?:ahrenheit)?\b", re.I)
++_SOFT_YOLK = re.compile(r"\b(?:runny|liquid|jammy|soft[-\s]+yolks?)\b", re.I)
++
++
++def safety_temp_check(ingredients: str, instructions: str) -> list[str]:
++    """Предупреждения по тексту метода, без исправления температур."""
++    temps = [float(t) for t in _FAHRENHEIT.findall(instructions)]
++    highest = max(temps, default=0)
++    warnings = []
++    if highest < 145 and _COOK_METHOD.search(instructions):
++        for part in re.split(r"[\n;,]", ingredients):
++            if _SEAFOOD.search(part) and not _READY_SEAFOOD.search(part):
++                warnings.append("SAFETY_TEMP: морепродукты без указания ≥145°F")
++                break
++    if not temps:
++        if _POULTRY.search(ingredients) or re.search(r"\b(?:chicken|turkey|duck)\b(?!\s+(?:stock|broth|fat))", ingredients, re.I):
++            warnings.append("SAFETY_TEMP: птица без указания 165°F")
++        if _GROUND.search(ingredients) or re.search(r"\bsausages\b", ingredients, re.I):
++            warnings.append("SAFETY_TEMP: фарш или колбаса без указания 160°F")
++    if highest >= 160 and _SOFT_YOLK.search(instructions):
++        warnings.append("SAFETY_TEMP: жидкий желток противоречит температуре ≥160°F")
++    return warnings
++
++
++BRAND_TERMS = {
++    "Old Bay": "seafood seasoning",
++    "Sriracha": "chili garlic sauce",
++    "Worcestershire": "savory fermented sauce",
++    "ranch seasoning": "herb and garlic seasoning",
++    "prosciutto di Parma": "dry-cured ham",
++    "goats cheese": "goat cheese",
++    "Tabasco": "hot pepper sauce",
++    "Kikkoman": "soy sauce",
++    "Hellmann": "mayonnaise",
++    "Frank's": "hot sauce",
++    "Heinz": "ketchup",
++}
++
++
++def brand_check(ingredients: str, instructions: str, dish_name: str = "") -> list[str]:
++    """Одна подсказка на термин независимо от числа упоминаний."""
++    fields = [s.replace("’", "'") for s in (ingredients, instructions, dish_name)]
++    warnings = []
++    for term, replacement in BRAND_TERMS.items():
++        pattern = r"\b" + r"\s+".join(map(re.escape, term.split())) + r"\b"
++        if any(re.search(pattern, field, re.I) for field in fields):
++            warnings.append(f"BRAND: {term} → {replacement}")
++    return warnings
++
++
+ # ---------- 3. Шаги подготовки из ингредиентов должны быть в методе ----------
+ # Каждый ключ — «ярлык» для лога, значение — регулярка форм подготовки.
+ # Важно: ищем осмысленные формы, а не просто первое слово (иначе 'pat dry'
+diff --git a/rewr-transl.py b/rewr-transl.py
+index caf5785..77eb86f 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -34,6 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
+ try:
+     from checks import (
+         CHECKS_VERSION,
++        brand_check,
++        safety_temp_check,
+         fidelity_check,
+         fix_safety_temps,
+         form_check,
+@@ -217,7 +219,7 @@ EXPECTED_CSV_HEADER = [
+     "Prep Time (min)", "Cook Time (min)",
+     "Previous Ingredients", "Rewritten Ingredients",
+     "Previous Instructions", "Rewritten Instructions",
+-    "recipe_id", "recipe_rewrite_id", "Status",
++    "Warnings", "recipe_id", "recipe_rewrite_id", "Status",
+ ]
+ 
+ 
+@@ -1615,6 +1617,7 @@ def append_csv_batch(filepath: Path, batch_data: list[tuple[dict, RewrittenRecip
+             rewritten.ingredients_list if rewritten else "",
+             previous.get("cooking_instructions", ""),
+             rewritten.cooking_instructions if rewritten else "",
++            previous.get("_csv_warnings", ""),
+             previous["recipe_id"],
+             rewrite_id_out if rewrite_id_out is not None else "",
+             status_note,
+@@ -2896,6 +2899,8 @@ def validate_and_fix_rewrite(item: RewrittenRecipe, src_row: dict[str, Any]) ->
+     if vg:
+         warns.append(f"остались расплывчатые единицы: {vg}")
+ 
++    warns.extend(safety_temp_check(item.ingredients_list, item.cooking_instructions))
++    warns.extend(brand_check(item.ingredients_list, item.cooking_instructions, item.dish_name))
+     return warns
+ 
+ 
+@@ -3413,6 +3418,7 @@ def main() -> int:
+             api_requests: list[int] = []
+             eligible_ids: list[int] = []
+             result_by_id: dict[int, RewrittenRecipe] = {}
++            warnings_by_id: dict[int, str] = {}
+             cache_hits: dict[int, RewrittenRecipe] = {}
+ 
+             try:
+@@ -3506,6 +3512,7 @@ def main() -> int:
+                     for rid in list(cache_hits.keys()):
+                         item = cache_hits[rid]
+                         warns = validate_and_fix_rewrite(item, rows_by_id[rid])
++                        warnings_by_id[rid] = " | ".join(warns)
+                         for w in warns:
+                             LOGGER.warning(f"ID {rid} (CACHE): {w}")
+                         result_by_id[rid] = item
+@@ -3742,6 +3749,7 @@ def main() -> int:
+                                     warns = validate_and_fix_rewrite(
+                                         item, rows_by_id[item.rewrite_row_id],
+                                     )
++                                    warnings_by_id[item.rewrite_row_id] = " | ".join(warns)
+                                     for w in warns:
+                                         LOGGER.warning(f"ID {item.rewrite_row_id} (API): {w}")
+ 
+@@ -3929,7 +3937,8 @@ def main() -> int:
+                             "ingredients_after": rewritten.ingredients_list,
+                         })
+ 
+-                    csv_buffer.append((rows_by_id[rid], rewritten, saved_id, save_status))
++                    csv_source = dict(rows_by_id[rid], _csv_warnings=warnings_by_id.get(rid, ""))
++                    csv_buffer.append((csv_source, rewritten, saved_id, save_status))
+ 
+                 if not DRY_RUN and not PILOT_MODE:
+                     total_saved_ids += commit_batch_with_ids(connection, ids_out_file, batch_saved_ids)
+@@ -4132,4 +4141,4 @@ def main() -> int:
+ 
+ 
+ if __name__ == "__main__":
+-    raise SystemExit(main())
+\ No newline at end of file
++    raise SystemExit(main())
+diff --git a/tools/scan_safety_brand.py b/tools/scan_safety_brand.py
+new file mode 100644
+index 0000000..171ecec
+--- /dev/null
++++ b/tools/scan_safety_brand.py
+@@ -0,0 +1,34 @@
++"""Офлайн: scan_safety_brand.py recipes.csv (UTF-8, id,dish_name,ingredients,instructions)."""
++import argparse
++import csv
++from pathlib import Path
++import sys
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from checks import brand_check, safety_temp_check
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("csv_file", type=Path)
++    args = parser.parse_args()
++    sys.stdout.reconfigure(encoding="utf-8")
++    writer = csv.writer(sys.stdout, delimiter=";", lineterminator="\n")
++    with args.csv_file.open(encoding="utf-8-sig", newline="") as source:
++        reader = csv.DictReader(source, skipinitialspace=True)
++        required = {"id", "dish_name", "ingredients", "instructions"}
++        if not required.issubset(reader.fieldnames or []):
++            parser.error("Ожидаются столбцы id,dish_name,ingredients,instructions")
++        for row in reader:
++            if any(row[key] is None for key in required) or None in row:
++                parser.error(f"Неверное число полей в строке {reader.line_num}")
++            ingredients, instructions = row["ingredients"], row["instructions"]
++            warnings = safety_temp_check(ingredients, instructions)
++            warnings.extend(brand_check(ingredients, instructions, row["dish_name"]))
++            for warning in warnings:
++                label, reason = warning.split(": ", 1)
++                writer.writerow([row["id"], label, reason])
++
++
++if __name__ == "__main__":
++    main()
