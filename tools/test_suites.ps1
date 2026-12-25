@@ -14,6 +14,7 @@
     "tests\test_run_wave.py",
     "tests\test_run_wave_ids_out.py",
     "tests\test_r37_ids_out_wave_name.py",
+    "tests\test_r39_safety_brand_checks.py",
     "tests\test_adapt_safety.py",
     "tests\test_brand_cleanup.py",
     "tests\test_name_normalize.py",
