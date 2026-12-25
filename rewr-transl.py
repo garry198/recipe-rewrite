@@ -3127,6 +3127,8 @@ def check_wave_quota(
     Возвращает True, если запуск разрешён (остаток >= оценки, или передан ignore_quota, или quota_state.json недоступен).
     """
     log = logger or LOGGER
+    if not get_model_pricing(model_name, logger=log)["pricing_known"]:
+        return DRY_RUN
     if (provider or "gemini").strip().lower() != "gemini":
         return True
     _calc = globals().get("calculate_remaining_quota_usd")
@@ -3146,6 +3148,8 @@ def check_wave_quota(
     l_path = tracker.hub_ledger_path if tracker is not None else None
     remaining = _calc(quota_state_path=q_path, ledger_path=l_path, logger=log)
     wave_est = _est_wave(total_recipes, model_name, logger=log)
+    if wave_est is None:
+        return DRY_RUN
     if remaining is None:
         return True
     log.info(f"Остаток лимита Gemini: ${remaining:.4f}, оценка волны: ${wave_est:.4f}")
@@ -3561,6 +3565,8 @@ def main() -> int:
                         call_elapsed_by_resp: dict[int, float] = {}
 
                         def _timed_generate(pt: str):
+                            if not get_model_pricing(ACTIVE_MODEL, logger=LOGGER)["pricing_known"]:
+                                raise RuntimeError(f"{ACTIVE_MODEL}: цена неизвестна, вызов API отменён")
                             t0 = time.monotonic()
                             if LLM_PROVIDER == "deepseek":
                                 assert ds_client is not None
