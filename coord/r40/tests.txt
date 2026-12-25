@@ -1,0 +1,24 @@
+﻿tests\test_r40_prompt_v3_7.py
+test_default_prompt (__main__.RewritePromptTests.test_default_prompt) ... ok
+test_generic_names (__main__.RewritePromptTests.test_generic_names) ... ok
+test_only_fidelity_and_final_check_changed (__main__.RewritePromptTests.test_only_fidelity_and_final_check_changed) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.003s
+
+OK
+tests\test_api_usage_log.py
+OK   api_key_fingerprint returns 8-char sha256 prefix without key
+OK   SessionCostTracker default account_label is 'main'
+OK   set_run_context empty label falls back to 'main'
+Не удалось загрузить pricing.json (C:\kdp\_hub\api_usage\pricing.json): 'input_usd_per_1m' — использую тарифы по умолчанию (0.75/3.75, cached=10%).
+Модели 'gemini-3.8-flash' нет в pricing.json — считаю по блоку default (0.75/3.75). Расход может не совпадать с биллингом: добавьте цены модели в pricing.json.
+Заголовок api_usage.csv устарел. Старый файл сохранён как api_usage_legacy_20261225_210929.csv
+OK   old header rotates to api_usage_legacy_*.csv without data loss
+OK   secret API key never appears in api_usage.csv
+OK   new row has all 20 columns and exact context
+OK   report groups by account_label including legacy
+OK   report --since filters out older legacy rows
+OK   empty account_label maps to 'legacy', not 'main'
+
+ИТОГО api_usage_log: все тесты пройдены
