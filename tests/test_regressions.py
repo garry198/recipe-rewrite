@@ -303,13 +303,16 @@ check("r22.1 egg_to_tbsp", ns["_UNITS_DATA"]["egg_to_tbsp"],
 
 _uv = re.search(r'^UNITS_VERSION\s*=\s*"([^"]+)"', src, re.M).group(1)
 _sv = re.search(r'^SCALE_VERSION\s*=\s*"([^"]+)"', src, re.M).group(1)
-check("r22.1 versions unchanged (u3/s23/c11)", (_uv, _sv, C.CHECKS_VERSION),
-      lambda v: v == ("u3", "s23", "c11"))
+check("r22.1 versions unchanged (u3/s23)", (_uv, _sv),
+      lambda v: v == ("u3", "s23"))
 _rh_ns = dict(ns, UNITS_VERSION=_uv, SCALE_VERSION=_sv, CHECKS_VERSION=C.CHECKS_VERSION)
 exec(src[src.index("def generate_run_hash"): src.index("def row_fingerprint")], _rh_ns)
 _got_rh = _rh_ns["generate_run_hash"]("prompt", "gemini-3.8-flash", 4)
-_exp_rh = hashlib.md5(b"prompt|gemini-3.8-flash|4|translate|fr_FR|low|u3|s23|c11").hexdigest()[:8]
-check("r22.1 run_hash unchanged", _got_rh, lambda h: h == _exp_rh)
+_exp_rh = hashlib.md5(f"prompt|gemini-3.8-flash|4|translate|fr_FR|low|u3|s23|{C.CHECKS_VERSION}".encode()).hexdigest()[:8]
+check("r22.1 run_hash current checks", _got_rh, lambda h: h == _exp_rh)
+_rh_ns["CHECKS_VERSION"] += "-changed"
+check("r22.1 run_hash depends on checks", _rh_ns["generate_run_hash"]("prompt", "gemini-3.8-flash", 4),
+      lambda h: h != _got_rh)
 
 print("\nИТОГО:", "все тесты пройдены" if not fails else f"упало {len(fails)}: {fails}")
 sys.exit(1 if fails else 0)
