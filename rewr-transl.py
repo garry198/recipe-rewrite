@@ -202,7 +202,7 @@ TARGET_CURRENCY = os.getenv("TARGET_CURRENCY", "EUR")
 if APP_MODE == "translate":
     SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE_TRANSLATE", "prompts/desserts_translate_prompt_fr_v5.txt")
 else:
-    SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE", "prompts/desserts_rewrite_prompt_v3_6.txt")
+    SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE", "prompts/desserts_rewrite_prompt_v3_7.txt")
 
 CSV_LOG_FILE = BASE_DIR / os.getenv("CSV_LOG_FILE", "rewrite_update_log.csv")
 IDS_OUT_DIR = BASE_DIR / os.getenv("IDS_OUT_DIR", "logs")
