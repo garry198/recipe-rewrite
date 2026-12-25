@@ -1,0 +1,396 @@
+diff --git a/docs/STATE.md b/docs/STATE.md
+index 0425631..a497c51 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -46,2 +46,3 @@
+ - r39+r42 — CHECKS c12 меняет ключ кэша c11. Предупреждения SAFETY_TEMP и BRAND пишутся в лог и CSV Warnings без пропуска рецепта. Добавлены офлайн-сканер и тесты на ложные срабатывания.
++- r41 — при записи en_US убираются Keto и конечное Recipe, Low-Carb сохраняется. Для существующих строк US доступен tools/clean_titles.ps1 (по умолчанию dry-run).
+ - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+diff --git a/rewr-transl.py b/rewr-transl.py
+index 8023e68..898c506 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -73,3 +73,3 @@ from tools.deepseek_client import (  # noqa: E402
+ )
+-from tools.name_normalize import normalize_dish_name  # noqa: E402
++from tools.name_normalize import normalize_dish_name, clean_dish_title  # noqa: E402
+ from tools.pilot_helper import build_pilot_record, write_pilot_outputs  # noqa: E402
+@@ -2215,2 +2215,4 @@ def save_adapted_recipe(
+     dish_name_out = _norm_dn(raw_dish_name, locale="en_US") if _norm_dn else raw_dish_name
++    if _norm_dn and locale == "en_US":
++        dish_name_out = clean_dish_title(dish_name_out)
+     params = (
+@@ -2300,2 +2302,4 @@ def save_rewritten_recipe(connection: mariadb.Connection, source_row_id: int, da
+             dish_name_out = _norm_dn(data.dish_name, locale=TARGET_LOCALE) if _norm_dn else data.dish_name
++            if _norm_dn and TARGET_LOCALE == "en_US":
++                dish_name_out = clean_dish_title(dish_name_out)
+             cursor.execute(build_translate_insert_sql(), (
+diff --git a/tests/test_r41_clean_titles.py b/tests/test_r41_clean_titles.py
+new file mode 100644
+index 0000000..1ac468f
+--- /dev/null
++++ b/tests/test_r41_clean_titles.py
+@@ -0,0 +1,132 @@
++"""Offline r41 checks."""
++import ast
++import csv
++import hashlib
++import json
++import sqlite3
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from tools.clean_titles import run, write_batches
++from tools.clean_titles_rollback import rollback
++from tools.name_normalize import clean_dish_title, normalize_dish_name
++
++
++class Titles(unittest.TestCase):
++    def test_save_titles(self):
++        # Extract only the SQL builders and writers so module startup cannot load .env.
++        path = Path(__file__).resolve().parents[1] / "rewr-transl.py"
++        tree = ast.parse(path.read_text(encoding="utf-8"))
++        names = {"build_adapt_insert_sql", "save_adapted_recipe",
++                 "build_translate_insert_sql", "save_rewritten_recipe"}
++        tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
++        ns = dict(hashlib=hashlib, normalize_dish_name=normalize_dish_name,
++                  clean_dish_title=clean_dish_title, APP_MODE="translate",
++                  TARGET_MARKET="US", TRANSLATE_STATUS="draft", TARGET_CURRENCY="USD")
++        exec(compile(tree, str(path), "exec"), ns)
++        db = Mock()
++        data = SimpleNamespace(dish_name="Keto SOUP Recipe", cooking_instructions="Heat",
++                               ingredients_list="Water", servings=2)
++        ns["save_adapted_recipe"](db, dict(recipe_id=1, dish_name=data.dish_name),
++                                  data, "mock", "US", "en_US", "draft")
++        self.assertEqual(db.cursor().execute.call_args.args[1][4], "Soup")
++        for locale, expected in [("en_US", "Soup"), ("de_DE", data.dish_name)]:
++            ns["TARGET_LOCALE"] = locale
++            ns["save_rewritten_recipe"](db, 1, data, "mock")
++            self.assertEqual(db.cursor().execute.call_args.args[1][3], expected)
++
++    def test_cleanup(self):
++        for raw, expected in {
++            "Easy Garlic Bread Recipe": "Easy Garlic Bread",
++            "Garlic Bread, RECIPE": "Garlic Bread",
++            "Fish AND Chips — recipe": "Fish and Chips",
++            "Keto Chicken Alfredo": "Chicken Alfredo",
++            "Chocolate Keto Brownies": "Chocolate Brownies",
++            "Keto-Friendly  BBQ Wings": "BBQ Wings",
++            "kEtO friendly: Fish WITH Herbs": "Fish with Herbs",
++            "Keto & Low-Carb Bread": "Low-Carb Bread",
++            "Keto and Soup with Keto": "Soup",
++            "Soup Recipe - Recipe": "Soup",
++            "Ketchup Ketone Ketogenic": "Ketchup Ketone Ketogenic",
++            "Recipe for Soup": "Recipe for Soup",
++        }.items():
++            with self.subTest(raw=raw):
++                self.assertEqual(clean_dish_title(raw), expected)
++                self.assertEqual(clean_dish_title(expected), expected)
++
++    def test_protection(self):
++        for word in ("", "X1", "Easy", "Best", "Quick", "Simple", "The", "Recipe"):
++            name = f"Keto {word} Recipe"
++            self.assertEqual(clean_dish_title(name), name)
++        for locale in ("de_DE", "fr_FR"):
++            self.assertEqual(clean_dish_title(" Keto  Recipe ", locale), " Keto  Recipe ")
++
++
++class Bulk(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.root = Path(tmp.name)
++        self.db = sqlite3.connect(":memory:")
++        self.addCleanup(self.db.close)
++        self.db.execute("""CREATE TABLE recipe_rewrite
++            (id INTEGER PRIMARY KEY, recipe_id, dish_name_variant, updated_at, market, locale, status)""")
++        self.db.executemany("INSERT INTO recipe_rewrite VALUES (?, 99, ?, '2026-01-01', ?, ?, ?)", [
++            (1, "Keto Soup", "US", "en_US", "active"),
++            (2, "Soup", "US", "en_US", "active"),
++            (3, "Fish Recipe", "US", "en_US", "active"),
++            (4, "Keto Best", "US", "en_US", "active"),
++            (5, "Keto Beef", "US", "en_US", "draft"),
++            (6, "Keto Beef", "CA", "en_US", "active"),
++            (7, "Keto Beef", "US", "fr_FR", "active"),
++            (8, "Keto Beef", "US", "en_US", "archived"),
++        ])
++        self.db.commit()
++        self.before = self.titles()
++
++    def titles(self):
++        return dict(self.db.execute("SELECT id, dish_name_variant FROM recipe_rewrite"))
++
++    def test_preview(self):
++        writes = self.db.total_changes
++        self.assertEqual(run(self.db, root=self.root), dict(changed=2, duplicate_titles=1, protected=1))
++        self.assertEqual(self.db.total_changes, writes)
++        self.assertFalse((self.root / "backups").exists())
++        with next(self.root.glob("logs/*.csv")).open(encoding="utf-8-sig") as stream:
++            self.assertEqual([row["id"] for row in csv.DictReader(stream, delimiter=";")], ["1", "3", "4"])
++
++    def test_apply_and_restore(self):
++        result = run(self.db, ids={1, 4, 5, 6, 7, 8}, root=self.root, apply=True)
++        self.assertEqual(result["duplicate_titles"], 1)
++        self.assertEqual(self.titles(), self.before | {1: "Soup"})
++        path, = self.root.glob("backups/*.jsonl")
++        self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
++                         dict(id=1, dish_name_variant="Keto Soup", updated_at="2026-01-01"))
++        self.assertEqual(rollback(self.db, path)["restore"], 1)
++        self.assertEqual(self.titles()[1], "Soup")
++        rollback(self.db, path, apply=True)
++        self.assertEqual(self.titles(), self.before)
++        self.assertEqual(rollback(self.db, path)["restore"], 0)
++
++    def test_draft_and_conflict(self):
++        run(self.db, ids={5, 6, 7, 8}, root=self.root, apply=True, include_draft=True)
++        self.assertEqual(self.titles(), self.before | {5: "Beef"})
++        self.db.execute("UPDATE recipe_rewrite SET dish_name_variant='Steak' WHERE id=5")
++        self.db.commit()
++        result = rollback(self.db, next(self.root.glob("backups/*.jsonl")), apply=True, include_draft=True)
++        self.assertEqual(result["skipped_ids"], [5])
++        self.assertEqual(self.titles()[5], "Steak")
++
++    def test_batch_conflict(self):
++        with self.assertRaises(RuntimeError):
++            write_batches(self.db, [(1, "Keto Soup", "Soup"), (3, "stale", "Fish")], False)
++        self.assertEqual(self.titles(), self.before)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/clean_titles.ps1 b/tools/clean_titles.ps1
+new file mode 100644
+index 0000000..54b8598
+--- /dev/null
++++ b/tools/clean_titles.ps1
+@@ -0,0 +1,15 @@
++[CmdletBinding()]
++param(
++    [string]$IdsFile,
++    [switch]$IncludeDraft,
++    [switch]$Apply
++)
++$ErrorActionPreference = 'Stop'
++$options = @()
++if ($PSBoundParameters.ContainsKey('IdsFile')) {
++    $options += @('--ids-file', (Resolve-Path -LiteralPath $IdsFile).Path)
++}
++if ($IncludeDraft) { $options += '--include-draft' }
++if ($Apply) { $options += '--apply' }
++& 'C:\kdp\shared\.venv\Scripts\python.exe' (Join-Path $PSScriptRoot 'clean_titles.py') @options
++exit $LASTEXITCODE
+diff --git a/tools/clean_titles.py b/tools/clean_titles.py
+new file mode 100644
+index 0000000..7c9caa9
+--- /dev/null
++++ b/tools/clean_titles.py
+@@ -0,0 +1,95 @@
++"""Preview or apply r41 title cleanup to US rewrite rows."""
++import argparse
++import csv
++import json
++import sys
++from collections import Counter
++from contextlib import closing
++from datetime import datetime
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if __name__ == "__main__":
++    sys.path.insert(0, str(ROOT))
++
++from tools.name_normalize import title_cleanup
++from tools.rollback_translate import get_db_connection, load_wave_ids
++
++SCOPE = "market='US' AND locale='en_US' AND (status='active' OR (?=1 AND status='draft'))"
++
++
++def write_batches(db, changes, include_draft, batch_size=200):
++    """Use exact title comparisons even under a case-insensitive DB collation."""
++    sql = f"""UPDATE recipe_rewrite SET dish_name_variant=?
++              WHERE id=? AND HEX(dish_name_variant)=HEX(?) AND {SCOPE}"""
++    with closing(db.cursor()) as cur:
++        for start in range(0, len(changes), batch_size):
++            try:
++                for rid, old, new in changes[start:start + batch_size]:
++                    cur.execute(sql, (new, rid, old, int(include_draft)))
++                    if cur.rowcount != 1:
++                        raise RuntimeError(f"Conflict at rewrite id {rid}, batch rolled back")
++                db.commit()
++            except Exception:
++                db.rollback()
++                raise
++
++
++def run(db, *, ids=None, include_draft=False, apply=False, root=ROOT):
++    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
++    report = root / "logs" / f"clean_titles_{stamp}.csv"
++    report.parent.mkdir(parents=True, exist_ok=True)
++    changes, backup = [], []
++    counts = Counter()
++    protected = 0
++    # Include unselected rows in collision detection, never in the update list.
++    with closing(db.cursor()) as cur:
++        cur.execute(f"""SELECT id, recipe_id, dish_name_variant, updated_at
++                        FROM recipe_rewrite WHERE {SCOPE} ORDER BY id""", (int(include_draft),))
++        rows = cur.fetchall()
++    db.rollback()  # end the read transaction before backup
++    with report.open("x", encoding="utf-8-sig", newline="") as stream:
++        writer = csv.writer(stream, delimiter=";")
++        writer.writerow(["id", "recipe_id", "было", "стало", "причина"])
++        for rid, recipe_id, old, updated in rows:
++            new = old
++            if ids is None or rid in ids:
++                new, reason = title_cleanup(old)
++                if reason:
++                    writer.writerow([rid, recipe_id, old, new, reason])
++                protected += reason == "protected"
++                if new != old:
++                    changes.append((rid, old, new))
++                    backup.append(dict(id=rid, dish_name_variant=old, updated_at=updated))
++            if new:
++                counts[new.casefold()] += 1
++
++    duplicates = {new.casefold() for _, _, new in changes if counts[new.casefold()] > 1}
++    if apply and changes:
++        path = root / "backups" / f"clean_titles_{stamp}.jsonl"
++        path.parent.mkdir(parents=True, exist_ok=True)
++        with path.open("x", encoding="utf-8") as stream:
++            for row in backup:
++                stream.write(json.dumps(row, default=str, ensure_ascii=False) + "\n")
++        print(path, flush=True)
++        write_batches(db, changes, include_draft)
++    print(report)
++    return dict(changed=len(changes), duplicate_titles=len(duplicates), protected=protected)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--ids-file", type=Path)
++    parser.add_argument("--include-draft", action="store_true")
++    parser.add_argument("--apply", action="store_true")
++    args = parser.parse_args()
++    ids = set(load_wave_ids(args.ids_file)) if args.ids_file else None
++    if ids == set():
++        parser.error("No rewrite IDs in file")
++    with closing(get_db_connection()) as db:
++        print("Apply" if args.apply else "Dry-run",
++              run(db, ids=ids, include_draft=args.include_draft, apply=args.apply))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/clean_titles_rollback.py b/tools/clean_titles_rollback.py
+new file mode 100644
+index 0000000..2bebc32
+--- /dev/null
++++ b/tools/clean_titles_rollback.py
+@@ -0,0 +1,56 @@
++"""Restore titles from a clean_titles JSONL backup. Preview by default."""
++import argparse
++import sys
++from contextlib import closing
++from pathlib import Path
++
++if __name__ == "__main__":
++    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++
++from tools.clean_titles import SCOPE, write_batches
++from tools.name_normalize import clean_dish_title
++from tools.rollback_translate import get_db_connection, load_backup_rows
++
++
++def rollback(db, backup, *, apply=False, include_draft=False):
++    rows = load_backup_rows(backup)
++    with closing(db.cursor()) as cur:
++        cur.execute(f"SELECT id, dish_name_variant FROM recipe_rewrite WHERE {SCOPE}",
++                    (int(include_draft),))
++        current = dict(cur.fetchall())
++    db.rollback()
++    changes = []
++    conflicts = []
++    seen = set()
++    for row in rows:
++        rid, old = row["id"], row["dish_name_variant"]
++        expected = clean_dish_title(old)
++        if rid in seen or expected == old:
++            raise ValueError(f"Invalid backup entry for {rid}")
++        seen.add(rid)
++        if current.get(rid) == old:
++            continue  # already restored or batch never committed
++        if current.get(rid) != expected:
++            conflicts.append(rid)
++        else:
++            changes.append((rid, expected, old))
++    if apply and changes:
++        write_batches(db, changes, include_draft)
++    return dict(restore=len(changes), skipped_ids=conflicts)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--backup", required=True, type=Path)
++    parser.add_argument("--include-draft", action="store_true")
++    parser.add_argument("--apply", action="store_true")
++    args = parser.parse_args()
++    with closing(get_db_connection()) as db:
++        result = rollback(db, args.backup, apply=args.apply, include_draft=args.include_draft)
++    print("Apply" if args.apply else "Dry-run", result)
++    if result["skipped_ids"]:
++        sys.exit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/name_normalize.py b/tools/name_normalize.py
+index 918678d..220f3d5 100644
+--- a/tools/name_normalize.py
++++ b/tools/name_normalize.py
+@@ -161 +161,34 @@ def normalize_dish_name(
+     return result
++
++
++_KETO = re.compile(r"\bketo(?:[-\s]+friendly)?\b", re.I)
++_RECIPE_END = re.compile(r"\brecipe\s*$", re.I)
++_EDGE = re.compile(r"^(?:[-–—,:&\s]+|(?:and|with)\b)|(?:[-–—,:&\s]+|\b(?:and|with))$", re.I)
++_STOP_TITLES = {"recipe", "easy", "best", "quick", "simple", "the"}
++
++
++def title_cleanup(name: str, locale: str = "en_US") -> tuple[str, str]:
++    """Return the title and the reason for the audit CSV."""
++    if locale != "en_US" or not name:
++        return name, ""
++    text, keto = _KETO.subn(" ", name)
++    if not keto and not _RECIPE_END.search(text):
++        return name, ""
++    reasons = ["Keto"] if keto else []
++    # Removing a suffix can expose another suffix or a dangling conjunction.
++    while True:
++        previous = text
++        text = _EDGE.sub("", text)
++        text, recipe = _RECIPE_END.subn("", text)
++        if recipe and "Recipe" not in reasons:
++            reasons.append("Recipe")
++        if previous == text:
++            break
++    text = " ".join(text.split())
++    if _letter_count(text) < 2 or text.casefold() in _STOP_TITLES:
++        return name, "protected"
++    return normalize_dish_name(text), " + ".join(reasons)
++
++
++def clean_dish_title(name: str, locale: str = "en_US") -> str:
++    return title_cleanup(name, locale)[0]
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index e395712..446c90c 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -21,2 +21,3 @@
+     "tests\test_name_normalize.py",
++    "tests\test_r41_clean_titles.py",
+     "tests\test_translate_wave.py",

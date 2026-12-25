@@ -1,0 +1,142 @@
+﻿py_compile OK
+tests\test_adapt.py
+OK   select default: w.id IS NULL and LIMIT
+OK   select default params
+OK   select with ids
+OK   select with ids params
+OK   select with dish_types
+OK   select with dish_types params
+OK   select force=True drops w.id IS NULL
+OK   select force=True params order
+OK   select force=True without filters has serves filter
+OK   select with exclude_ids SQL and params order
+OK   INSERT cols == vals count
+OK   INSERT has needs_reprice and dish_cost_serves, no LAST_INSERT_ID
+OK   INSERT excludes nutrition/cost cols
+OK   INSERT force=True has LAST_INSERT_ID, resets nutrition/cost/version and sets needs_reprice/dish_cost_serves
+OK   rewrite UPDATE has needs_reprice=1, dish_cost_serves=?, no nutrition/cost
+OK   translate INSERT/UPDATE has LAST_INSERT_ID, needs_reprice and dish_cost_serves, no dish_cost_local
+OK   validate_adapt_config rejects bad status
+OK   validate_adapt_config rejects limit <= 0
+OK   validate_adapt_config rejects FORCE without ADAPT_IDS
+OK   format_adapt_exclude_line empty returns None
+OK   format_adapt_exclude_line formats sorted unique ids
+OK   format_adapt_exclude_line includes missing_qty_ids, manual_ids, and existing_exclude_ids
+ID 42: exists, skipped (Duplicate entry)
+OK   duplicate key skipped on force=False
+OK   insert returns lastrowid and keeps original dish_name
+OK   insert passes dish_cost_serves == servings
+OK   no serves detected for NULL/0
+OK   CSV logs no serves and DRY_RUN with recipe_id/recipe_rewrite_id
+OK   append_ids_file does not create file for empty list (DRY_RUN/skipped)
+OK   append_ids_file writes UTF-8 LF without header or CRLF
+OK   r16.3: commit_batch_with_ids writes file then commits
+OK   r16.3: commit_batch_with_ids rolls back and skips commit on OSError
+
+ИТОГО adapt: все тесты пройдены
+tests\test_name_normalize.py
+OK   1. Low Carb with space -> Low-Carb
+OK   idempotent: 1. Low Carb with space -> Low-Carb
+OK   2. ALL CAPS LOW CARB -> Low-Carb + Title Case
+OK   idempotent: 2. ALL CAPS LOW CARB -> Low-Carb + Title Case
+OK   3. lowercase (low-carb) in parens
+OK   idempotent: 3. lowercase (low-carb) in parens
+OK   4. ALL CAPS with ampersand
+OK   idempotent: 4. ALL CAPS with ampersand
+OK   5. ALL CAPS with small words to/and
+OK   idempotent: 5. ALL CAPS with small words to/and
+OK   6. ALL CAPS with BBQ abbreviation
+OK   idempotent: 6. ALL CAPS with BBQ abbreviation
+OK   7. ALL CAPS hyphenated NO-BAKE
+OK   idempotent: 7. ALL CAPS hyphenated NO-BAKE
+OK   8. Quotes and braces with ALL CAPS
+OK   idempotent: 8. Quotes and braces with ALL CAPS
+OK   9. ALL CAPS BEST in mixed title -> Title Case
+OK   idempotent: 9. ALL CAPS BEST in mixed title -> Title Case
+OK   10. Possessive ALL CAPS CHICKEN'S -> Chicken's
+OK   idempotent: 10. Possessive ALL CAPS CHICKEN'S -> Chicken's
+OK   11. NBSP and U+202F in Low Carb
+OK   idempotent: 11. NBSP and U+202F in Low Carb
+OK   12. Small word after colon/paren/dash capitalized
+OK   idempotent: 12. Small word after colon/paren/dash capitalized
+OK   13. Small words in middle lowercased
+OK   idempotent: 13. Small words in middle lowercased
+OK   14. Abbreviations BLT, MCT, PB, NYC, USA, UK, DIY, TV
+OK   idempotent: 14. Abbreviations BLT, MCT, PB, NYC, USA, UK, DIY, TV
+OK   15. Hyphenated lowercase parts capitalized
+OK   idempotent: 15. Hyphenated lowercase parts capitalized
+OK   16. Mixed-case brand/word preserved
+OK   idempotent: 16. Mixed-case brand/word preserved
+OK   17. French 'de' small word lowercased
+OK   idempotent: 17. French 'de' small word lowercased
+OK   18. Empty and whitespace-only string
+OK   idempotent: 18. Empty and whitespace-only string
+OK   fr_FR 1. Poulet à la crème (preserved)
+OK   idempotent: fr_FR 1. Poulet à la crème (preserved)
+OK   de_DE 2. Käsekuchen mit Himbeeren (preserved)
+OK   idempotent: de_DE 2. Käsekuchen mit Himbeeren (preserved)
+OK   de_DE 3. Low-Carb Brot (preserved)
+OK   idempotent: de_DE 3. Low-Carb Brot (preserved)
+OK   fr_FR 4. NBSP and U+202F normalized, case preserved
+OK   idempotent: fr_FR 4. NBSP and U+202F normalized, case preserved
+OK   fr_FR 5. ALL CAPS preserved + strip
+OK   idempotent: fr_FR 5. ALL CAPS preserved + strip
+OK   de_DE 6. lowercase low carb not forced to Low-Carb
+OK   idempotent: de_DE 6. lowercase low carb not forced to Low-Carb
+OK   dish_name.yaml loads required abbreviations
+OK   dish_name.yaml loads required small words
+OK   rewr-transl.py imports normalize_dish_name
+OK   save_adapted_recipe normalizes dish_name_variant with en_US
+OK   save_rewritten_recipe (translate) normalizes dish_name_variant with TARGET_LOCALE
+
+ИТОГО name_normalize: все тесты пройдены
+tests\test_r41_clean_titles.py
+C:\Users\Garry\AppData\Local\Temp\tmpzsp1suko\backups\clean_titles_20261225_211522_597094.jsonl
+test_apply_and_restore (__main__.Bulk.test_apply_and_restore) ... ok
+test_batch_conflict (__main__.Bulk.test_batch_conflict) ... ok
+C:\Users\Garry\AppData\Local\Temp\tmpzsp1suko\logs\clean_titles_20261225_211522_597094.csv
+C:\Users\Garry\AppData\Local\Temp\tmpzalspy2p\backups\clean_titles_20261225_211522_611223.jsonl
+test_draft_and_conflict (__main__.Bulk.test_draft_and_conflict) ... ok
+test_preview (__main__.Bulk.test_preview) ... ok
+test_cleanup (__main__.Titles.test_cleanup) ... ok
+test_protection (__main__.Titles.test_protection) ... ok
+test_save_titles (__main__.Titles.test_save_titles) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.155s
+
+OK
+C:\Users\Garry\AppData\Local\Temp\tmpzalspy2p\logs\clean_titles_20261225_211522_611223.csv
+C:\Users\Garry\AppData\Local\Temp\tmpva_q0wws\logs\clean_titles_20261225_211522_618259.csv
+tests\test_translate_wave.py
+OK   build_translate_insert_sql includes status and qualified recipe_rewrite.id in ON DUPLICATE KEY UPDATE
+OK   build_translate_insert_sql aliases source table as src and qualifies WHERE src.id = ?
+OK   build_translate_insert_sql placeholder order matches save_rewritten_recipe params
+OK   create_translate_backup writes translate_<locale>_<ts>.jsonl
+[DRY-RUN] Бэкап: C:\Users\Garry\AppData\Local\Temp\tmp7a8_77a_\backups\translate_fr_FR_20261201_120000.jsonl
+[DRY-RUN] Файл ID: C:\Users\Garry\AppData\Local\Temp\tmp7a8_77a_\rewrite_ids_translate_fr_FR_20261201_120000.txt
+[DRY-RUN] Будет восстановлено перезаписанных строк: 1 -> [501]
+[DRY-RUN] Будет удалено созданных волной строк: 1 -> [502]
+OK   rollback_translate dry-run does not execute SQL or commit
+[APPLIED] Восстановлено строк: 1; удалено созданных строк: 1
+OK   rollback_translate --apply updates backed up row 501, deletes created row 502, commits
+OK   rewr-transl.py formats ids_out_file with TARGET_LOCALE for translate
+OK   rewr-transl.py guards create_translate_backup with not DRY_RUN and not PILOT_MODE
+OK   r25: new prompt files de_v1_1 and fr_v5 exist (and old v1/v4 preserved)
+OK   r25: locales/de_DE.yaml and fr_FR.yaml point to de_v1_1 and fr_v5
+OK   r25: rewr-transl.py default PROMPT_FILE_TRANSLATE points to fr_v5
+OK   r25: de_v1_1 contains rules (a) vague-no-1, (b) Low-Carb/Keto, (c) drop Recipe
+OK   r25: fr_v5 contains rules (a) vague-no-1, (b) Low-Carb/Keto, (c) drop Recipe
+OK   r26: de_DE accepts real translated recipe 466 (Butter/optional)
+OK   r26: de_DE accepts real translated recipe 4537 (Butter/optional)
+OK   r26: de_DE accepts real translated recipe 5058 (Butter/optional)
+OK   r26: de_DE rejects untranslated line with >=2 English words (cream, cheese, softened)
+OK   r26: fr_FR and en_US keep full _EN_INGR (including butter and optional)
+OK   r26: fr_FR still rejects butter + optional
+OK   r26: unique word counting treats repeated 'optional' across 2 lines as 1 word
+OK   r31: fr_FR ignores 'un quart de la préparation' in final_check
+OK   r31: fr_FR ignores '3 quarts de tasse' in final_check
+OK   r31: fr_FR still catches '2 cups' (cup) and '350°F' in final_check
+OK   r31: de_DE and en_US still catch 'quart'/'quarts' in final_check
+
+ИТОГО translate_wave: все тесты пройдены

@@ -44,6 +44,7 @@
 - r37 — `-IdsOut` в `tools/run_wave.ps1` пишется атомарно (tmp + Replace/Move), fallback на свежий `rewrite_ids_*.txt` только с `-AllowNewestFallback`, необязательное поле `wave_name` (из `WAVE_NAME`, ≤64) в `usage.jsonl`
 - r38 — `AGENTS.md` стал единым источником правил проекта (`CLAUDE.md` = `@AGENTS.md`, `GEMINI.md` — побайтная копия), обновлены ссылки в документации и добавлен тест `tests/test_agent_rules.py`
 - r39+r42 — CHECKS c12 меняет ключ кэша c11. Предупреждения SAFETY_TEMP и BRAND пишутся в лог и CSV Warnings без пропуска рецепта. Добавлены офлайн-сканер и тесты на ложные срабатывания.
+- r41 — при записи en_US убираются Keto и конечное Recipe, Low-Carb сохраняется. Для существующих строк US доступен tools/clean_titles.ps1 (по умолчанию dry-run).
 - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
 - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
 
