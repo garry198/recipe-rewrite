@@ -168,7 +168,9 @@ def _english_title_case(text: str, config_path: Path | None = None, *,
 
 
 _KETO = re.compile(r"\bketo(?:[-\s]+friendly)?\b", re.I)
-_RECIPE = re.compile(r"\brecipe\s*$", re.I)
+_RECIPE = re.compile(r"\brecipe\b", re.I)
+_COMPOUND = re.compile(r"\brecipe\s+(?:box|book|card|collection|index)\b", re.I)
+_INSTANT_POT = re.compile(r"[-–—]\s*instant\s+pot\s+recipe\s*$", re.I)
 # Keep the section break in "Soup - Keto and GF", dropping the conjunction.
 _LABEL = re.compile(
     rf"(?P<section>[-–—|:])\s*{_KETO.pattern}\s*(?:and\b|&)"
@@ -190,9 +192,9 @@ def title_cleanup(name: str, locale: str = "en_US") -> tuple[str, str]:
         return name, ""
     reasons = [label for label, pattern in (("Keto", _KETO), ("Recipe", _RECIPE))
                if pattern.search(name)]
-    if not reasons:
+    if not reasons or _COMPOUND.search(name):
         return name, ""
-    text = name
+    text = _INSTANT_POT.sub("", name)
     text = _LABEL.sub(lambda m: (m["section"] or "") + " ", text)
     # Empty nested groups can expose another separator at either edge.
     while True:
