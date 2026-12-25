@@ -1,0 +1,233 @@
+diff --git a/docs/STATE.md b/docs/STATE.md
+index a497c51..39f3870 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -45,6 +45,7 @@
+ - r38 — `AGENTS.md` стал единым источником правил проекта (`CLAUDE.md` = `@AGENTS.md`, `GEMINI.md` — побайтная копия), обновлены ссылки в документации и добавлен тест `tests/test_agent_rules.py`
+ - r39+r42 — CHECKS c12 меняет ключ кэша c11. Предупреждения SAFETY_TEMP и BRAND пишутся в лог и CSV Warnings без пропуска рецепта. Добавлены офлайн-сканер и тесты на ложные срабатывания.
+ - r41 — при записи en_US убираются Keto и конечное Recipe, Low-Carb сохраняется. Для существующих строк US доступен tools/clean_titles.ps1 (по умолчанию dry-run).
++- r43 — очистка en_US убирает отдельное Recipe по всей строке и лишние разделители, сохраняет смешанный регистр и составные названия Recipe Box/Book/Card/Collection/Index. Dry-run выводит группы дублей в logs/clean_titles_<ts>_dups.csv.
+ - r21 (отложено) — кэш: SQLite с `policy-version` (идея из ветки Book Pipeline, `rescale_cache.py`)
+ - r22 (отложено) — таксономия единиц в YAML (идея из `units.yaml`/`measures.py`), строгие проверки дробных штучных позиций
+
+diff --git a/tests/test_r41_clean_titles.py b/tests/test_r41_clean_titles.py
+index 1ac468f..28a024e 100644
+--- a/tests/test_r41_clean_titles.py
++++ b/tests/test_r41_clean_titles.py
+@@ -44,22 +44,53 @@ class Titles(unittest.TestCase):
+         for raw, expected in {
+             "Easy Garlic Bread Recipe": "Easy Garlic Bread",
+             "Garlic Bread, RECIPE": "Garlic Bread",
+-            "Fish AND Chips — recipe": "Fish and Chips",
++            "Fish AND Chips — recipe": "Fish AND Chips",
+             "Keto Chicken Alfredo": "Chicken Alfredo",
+             "Chocolate Keto Brownies": "Chocolate Brownies",
+             "Keto-Friendly  BBQ Wings": "BBQ Wings",
+-            "kEtO friendly: Fish WITH Herbs": "Fish with Herbs",
++            "kEtO friendly: Fish WITH Herbs": "Fish WITH Herbs",
+             "Keto & Low-Carb Bread": "Low-Carb Bread",
+             "Keto and Soup with Keto": "Soup",
+             "Soup Recipe - Recipe": "Soup",
+             "Ketchup Ketone Ketogenic": "Ketchup Ketone Ketogenic",
+-            "Recipe for Soup": "Recipe for Soup",
++            "Recipe for Soup": "Soup",
++            "Easy Egyptian Dukkah (Keto & Low-Carb)": "Easy Egyptian Dukkah (Low-Carb)",
++            "Almond Flour Muffins (Keto, Gluten-Free)": "Almond Flour Muffins (Gluten-Free)",
++            "Sugar-Free Chocolate Syrup (Keto, Low-Carb)": "Sugar-Free Chocolate Syrup (Low-Carb)",
++            "Reuben Casserole {keto, Low-Carb}": "Reuben Casserole {Low-Carb}",
++            "Pork Curry Slow Cooker Recipe (Keto, Paleo)": "Pork Curry Slow Cooker (Paleo)",
++            "Gluten Free & Keto Bagels": "Gluten Free Bagels",
++            "Low-Carb & Keto Naan Bread": "Low-Carb Naan Bread",
++            "Paleo & Keto Ramen (With shirataki noodles!)": "Paleo Ramen (With shirataki noodles!)",
++            "Low-Carb Pizza Casserole - Gluten Free & Keto!": "Low-Carb Pizza Casserole - Gluten Free!",
++            "Chicken Parmesan Meatballs - Keto and Gluten Free": "Chicken Parmesan Meatballs - Gluten Free",
++            "Chile Con Queso Dip | Keto": "Chile Con Queso Dip",
++            "Healthy Chicken Tortilla Soup (Keto & GF)": "Healthy Chicken Tortilla Soup (GF)",
++            "Caveman's Balls (keto energy balls recipe)": "Caveman's Balls (energy balls)",
++            "Keto big breakfast recipe (keto fry up)": "big breakfast (fry up)",
++            "Taco Salad Recipe (Low-Carb, Atkins)": "Taco Salad (Low-Carb, Atkins)",
++            "Carrot Cake Recipe (Low-Carb, Sugar-Free)": "Carrot Cake (Low-Carb, Sugar-Free)",
++            "Chili Recipe (Low-Carb Chili)": "Chili (Low-Carb Chili)",
++            "Fudge Recipe With Cream Cheese": "Fudge With Cream Cheese",
++            "Bacon Cheeseburger Soup - Instant Pot Recipe": "Bacon Cheeseburger Soup",
++            "Keto GF AIP BLT DIY PB&J ABCD": "GF AIP BLT DIY PB&J ABCD",
++            "KETO CHICKEN AND BBQ WINGS": "Chicken and BBQ Wings",
++            "KETO GF AND AIP CHICKEN": "GF and AIP Chicken",
++            "Soup (GF, , Keto, AIP) - and Rice": "Soup (GF, AIP) - Rice",
++            "Recipe With Cream Cheese": "Cream Cheese",
++            "Ketchup Ketone myKeto Recipes Recipe": "Ketchup Ketone myKeto Recipes",
++            "Beat Keto-Flu with Homemade Electrolyte Drink": "Beat Flu with Homemade Electrolyte Drink",
++            "Soup [GF, Keto, AIP] (Keto) {&, Keto-Friendly}": "Soup [GF, AIP]",
++            "Soup " + "[{(Keto)}] / Recipe | " * 40 + "for Keto": "Soup",
+         }.items():
+             with self.subTest(raw=raw):
+                 self.assertEqual(clean_dish_title(raw), expected)
+                 self.assertEqual(clean_dish_title(expected), expected)
+
+     def test_protection(self):
++        for word in ("Box", "Book", "Card", "Collection", "Index"):
++            name = f"Keto Recipe {word} for Kids"
++            self.assertEqual(clean_dish_title(name), name)
+         for word in ("", "X1", "Easy", "Best", "Quick", "Simple", "The", "Recipe"):
+             name = f"Keto {word} Recipe"
+             self.assertEqual(clean_dish_title(name), name)
+@@ -97,9 +128,22 @@ class Bulk(unittest.TestCase):
+         self.assertEqual(run(self.db, root=self.root), dict(changed=2, duplicate_titles=1, protected=1))
+         self.assertEqual(self.db.total_changes, writes)
+         self.assertFalse((self.root / "backups").exists())
+-        with next(self.root.glob("logs/*.csv")).open(encoding="utf-8-sig") as stream:
++        with next(self.root.glob("logs/*[0-9].csv")).open(encoding="utf-8-sig") as stream:
+             self.assertEqual([row["id"] for row in csv.DictReader(stream, delimiter=";")], ["1", "3", "4"])
+
++    def test_duplicate_members_include_unselected_rows(self):
++        self.db.execute("UPDATE recipe_rewrite SET dish_name_variant='soup' WHERE id=5")
++        writes = self.db.total_changes
++        result = run(self.db, root=self.root, ids={1}, include_draft=True)
++        self.assertEqual(result["duplicate_titles"], 1)
++        self.assertEqual(self.db.total_changes, writes)
++        with next(self.root.glob("logs/*_dups.csv")).open(encoding="utf-8-sig") as stream:
++            self.assertEqual(list(csv.reader(stream, delimiter=";")), [
++                ["стало", "id", "recipe_id", "status"],
++                ["Soup", "1", "99", "active"], ["Soup", "2", "99", "active"],
++                ["soup", "5", "99", "draft"],
++            ])
++
+     def test_apply_and_restore(self):
+         result = run(self.db, ids={1, 4, 5, 6, 7, 8}, root=self.root, apply=True)
+         self.assertEqual(result["duplicate_titles"], 1)
+diff --git a/tools/clean_titles.py b/tools/clean_titles.py
+index 7c9caa9..9e13fcc 100644
+--- a/tools/clean_titles.py
++++ b/tools/clean_titles.py
+@@ -3,7 +3,7 @@ import argparse
+ import csv
+ import json
+ import sys
+-from collections import Counter
++from collections import defaultdict
+ from contextlib import closing
+ from datetime import datetime
+ from pathlib import Path
+@@ -40,18 +40,18 @@ def run(db, *, ids=None, include_draft=False, apply=False, root=ROOT):
+     report = root / "logs" / f"clean_titles_{stamp}.csv"
+     report.parent.mkdir(parents=True, exist_ok=True)
+     changes, backup = [], []
+-    counts = Counter()
++    groups = defaultdict(list)
+     protected = 0
+     # Include unselected rows in collision detection, never in the update list.
+     with closing(db.cursor()) as cur:
+-        cur.execute(f"""SELECT id, recipe_id, dish_name_variant, updated_at
++        cur.execute(f"""SELECT id, recipe_id, dish_name_variant, updated_at, status
+                         FROM recipe_rewrite WHERE {SCOPE} ORDER BY id""", (int(include_draft),))
+         rows = cur.fetchall()
+     db.rollback()  # end the read transaction before backup
+     with report.open("x", encoding="utf-8-sig", newline="") as stream:
+         writer = csv.writer(stream, delimiter=";")
+         writer.writerow(["id", "recipe_id", "было", "стало", "причина"])
+-        for rid, recipe_id, old, updated in rows:
++        for rid, recipe_id, old, updated, status in rows:
+             new = old
+             if ids is None or rid in ids:
+                 new, reason = title_cleanup(old)
+@@ -62,9 +62,17 @@ def run(db, *, ids=None, include_draft=False, apply=False, root=ROOT):
+                     changes.append((rid, old, new))
+                     backup.append(dict(id=rid, dish_name_variant=old, updated_at=updated))
+             if new:
+-                counts[new.casefold()] += 1
++                groups[new.casefold()].append((new, rid, recipe_id, status))
+
+-    duplicates = {new.casefold() for _, _, new in changes if counts[new.casefold()] > 1}
++    duplicates = {new.casefold() for _, _, new in changes if len(groups[new.casefold()]) > 1}
++    if not apply:
++        preview = report.with_name(f"{report.stem}_dups.csv")
++        with preview.open("x", encoding="utf-8-sig", newline="") as stream:
++            writer = csv.writer(stream, delimiter=";")
++            writer.writerow(["стало", "id", "recipe_id", "status"])
++            for key in sorted(duplicates):
++                writer.writerows(groups[key])
++        print(preview)
+     if apply and changes:
+         path = root / "backups" / f"clean_titles_{stamp}.jsonl"
+         path.parent.mkdir(parents=True, exist_ok=True)
+diff --git a/tools/name_normalize.py b/tools/name_normalize.py
+index 220f3d5..c9eecda 100644
+--- a/tools/name_normalize.py
++++ b/tools/name_normalize.py
+@@ -128,7 +128,13 @@ def normalize_dish_name(
+     if (locale or "").strip() != "en_US":
+         return text
+
++    return _english_title_case(text, config_path)
++
++
++def _english_title_case(text: str, config_path: Path | None = None, *,
++                        preserve: frozenset[str] = frozenset()) -> str:
+     abbreviations, small_words = load_dish_name_config(config_path)
++    abbreviations = abbreviations | preserve
+
+     tokens = _TOKEN_RE.findall(text)
+     out: list[str] = []
+@@ -162,8 +168,21 @@ def normalize_dish_name(
+
+
+ _KETO = re.compile(r"\bketo(?:[-\s]+friendly)?\b", re.I)
+-_RECIPE_END = re.compile(r"\brecipe\s*$", re.I)
+-_EDGE = re.compile(r"^(?:[-–—,:&\s]+|(?:and|with)\b)|(?:[-–—,:&\s]+|\b(?:and|with))$", re.I)
++_RECIPE = re.compile(r"\brecipe\b", re.I)
++_COMPOUND = re.compile(r"\brecipe\s+(?:box|book|card|collection|index)\b", re.I)
++_INSTANT_POT = re.compile(r"[-–—]\s*instant\s+pot\s+recipe\s*$", re.I)
++# Keep the section break in "Soup - Keto and GF", dropping the conjunction.
++_LABEL = re.compile(
++    rf"(?P<section>[-–—|:])\s*{_KETO.pattern}\s*(?:and\b|&)"
++    rf"|(?:(?:[-–—|,&/]|\band\b)\s*)?(?:{_KETO.pattern}|{_RECIPE.pattern})(?:-(?=\w))?", re.I
++)
++_EDGE_PART = r"(?:[-–—|,:&/]|\b(?:and|with|for)\b)"
++_LEFT_EDGE = re.compile(
++    rf"^\s*(?:{_EDGE_PART}\s*)*|(?<=[(\[{{])\s*(?:(?:[-–—|,:&/]|\band\b)\s*)*", re.I
++)
++_RIGHT_EDGE = re.compile(rf"(?:\s*{_EDGE_PART})*\s*(?=$|[)\]}}!?])", re.I)
++_EMPTY_GROUP = re.compile(r"\(\)|\[\]|\{\}")
++_LIST_GAP = re.compile(r"([,&])(?:\s*[,&])+(?=[^()[\]{}]*[)\]}])")
+ _STOP_TITLES = {"recipe", "easy", "best", "quick", "simple", "the"}
+
+
+@@ -171,23 +190,28 @@ def title_cleanup(name: str, locale: str = "en_US") -> tuple[str, str]:
+     """Return the title and the reason for the audit CSV."""
+     if locale != "en_US" or not name:
+         return name, ""
+-    text, keto = _KETO.subn(" ", name)
+-    if not keto and not _RECIPE_END.search(text):
++    reasons = [label for label, pattern in (("Keto", _KETO), ("Recipe", _RECIPE))
++               if pattern.search(name)]
++    if not reasons or _COMPOUND.search(name):
+         return name, ""
+-    reasons = ["Keto"] if keto else []
+-    # Removing a suffix can expose another suffix or a dangling conjunction.
++    text = _INSTANT_POT.sub("", name)
++    text = _LABEL.sub(lambda m: (m["section"] or "") + " ", text)
++    # Empty nested groups can expose another separator at either edge.
+     while True:
+         previous = text
+-        text = _EDGE.sub("", text)
+-        text, recipe = _RECIPE_END.subn("", text)
+-        if recipe and "Recipe" not in reasons:
+-            reasons.append("Recipe")
++        text = _LEFT_EDGE.sub("", text)
++        text = _RIGHT_EDGE.sub("", text)
++        text = _EMPTY_GROUP.sub(" ", text)
++        text = _LIST_GAP.sub(r"\1", text)
++        text = re.sub(r"([-–—])\s+and\b", r"\1", text, flags=re.I)
+         if previous == text:
+             break
+-    text = " ".join(text.split())
++    text = re.sub(r"\s+,", ",", " ".join(text.split()))
+     if _letter_count(text) < 2 or text.casefold() in _STOP_TITLES:
+         return name, "protected"
+-    return normalize_dish_name(text), " + ".join(reasons)
++    if _is_all_upper(name):
++        text = _english_title_case(text, preserve=frozenset({"GF", "AIP"}))
++    return text, " + ".join(reasons)
+
+
+ def clean_dish_title(name: str, locale: str = "en_US") -> str:
