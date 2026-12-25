@@ -44,22 +44,53 @@ class Titles(unittest.TestCase):
         for raw, expected in {
             "Easy Garlic Bread Recipe": "Easy Garlic Bread",
             "Garlic Bread, RECIPE": "Garlic Bread",
-            "Fish AND Chips — recipe": "Fish and Chips",
+            "Fish AND Chips — recipe": "Fish AND Chips",
             "Keto Chicken Alfredo": "Chicken Alfredo",
             "Chocolate Keto Brownies": "Chocolate Brownies",
             "Keto-Friendly  BBQ Wings": "BBQ Wings",
-            "kEtO friendly: Fish WITH Herbs": "Fish with Herbs",
+            "kEtO friendly: Fish WITH Herbs": "Fish WITH Herbs",
             "Keto & Low-Carb Bread": "Low-Carb Bread",
             "Keto and Soup with Keto": "Soup",
             "Soup Recipe - Recipe": "Soup",
             "Ketchup Ketone Ketogenic": "Ketchup Ketone Ketogenic",
-            "Recipe for Soup": "Recipe for Soup",
+            "Recipe for Soup": "Soup",
+            "Easy Egyptian Dukkah (Keto & Low-Carb)": "Easy Egyptian Dukkah (Low-Carb)",
+            "Almond Flour Muffins (Keto, Gluten-Free)": "Almond Flour Muffins (Gluten-Free)",
+            "Sugar-Free Chocolate Syrup (Keto, Low-Carb)": "Sugar-Free Chocolate Syrup (Low-Carb)",
+            "Reuben Casserole {keto, Low-Carb}": "Reuben Casserole {Low-Carb}",
+            "Pork Curry Slow Cooker Recipe (Keto, Paleo)": "Pork Curry Slow Cooker (Paleo)",
+            "Gluten Free & Keto Bagels": "Gluten Free Bagels",
+            "Low-Carb & Keto Naan Bread": "Low-Carb Naan Bread",
+            "Paleo & Keto Ramen (With shirataki noodles!)": "Paleo Ramen (With shirataki noodles!)",
+            "Low-Carb Pizza Casserole - Gluten Free & Keto!": "Low-Carb Pizza Casserole - Gluten Free!",
+            "Chicken Parmesan Meatballs - Keto and Gluten Free": "Chicken Parmesan Meatballs - Gluten Free",
+            "Chile Con Queso Dip | Keto": "Chile Con Queso Dip",
+            "Healthy Chicken Tortilla Soup (Keto & GF)": "Healthy Chicken Tortilla Soup (GF)",
+            "Caveman's Balls (keto energy balls recipe)": "Caveman's Balls (energy balls)",
+            "Keto big breakfast recipe (keto fry up)": "big breakfast (fry up)",
+            "Taco Salad Recipe (Low-Carb, Atkins)": "Taco Salad (Low-Carb, Atkins)",
+            "Carrot Cake Recipe (Low-Carb, Sugar-Free)": "Carrot Cake (Low-Carb, Sugar-Free)",
+            "Chili Recipe (Low-Carb Chili)": "Chili (Low-Carb Chili)",
+            "Fudge Recipe With Cream Cheese": "Fudge With Cream Cheese",
+            "Bacon Cheeseburger Soup - Instant Pot Recipe": "Bacon Cheeseburger Soup",
+            "Keto GF AIP BLT DIY PB&J ABCD": "GF AIP BLT DIY PB&J ABCD",
+            "KETO CHICKEN AND BBQ WINGS": "Chicken and BBQ Wings",
+            "KETO GF AND AIP CHICKEN": "GF and AIP Chicken",
+            "Soup (GF, , Keto, AIP) - and Rice": "Soup (GF, AIP) - Rice",
+            "Recipe With Cream Cheese": "Cream Cheese",
+            "Ketchup Ketone myKeto Recipes Recipe": "Ketchup Ketone myKeto Recipes",
+            "Beat Keto-Flu with Homemade Electrolyte Drink": "Beat Flu with Homemade Electrolyte Drink",
+            "Soup [GF, Keto, AIP] (Keto) {&, Keto-Friendly}": "Soup [GF, AIP]",
+            "Soup " + "[{(Keto)}] / Recipe | " * 40 + "for Keto": "Soup",
         }.items():
             with self.subTest(raw=raw):
                 self.assertEqual(clean_dish_title(raw), expected)
                 self.assertEqual(clean_dish_title(expected), expected)
 
     def test_protection(self):
+        for word in ("Box", "Book", "Card", "Collection", "Index"):
+            name = f"Keto Recipe {word} for Kids"
+            self.assertEqual(clean_dish_title(name), name)
         for word in ("", "X1", "Easy", "Best", "Quick", "Simple", "The", "Recipe"):
             name = f"Keto {word} Recipe"
             self.assertEqual(clean_dish_title(name), name)
@@ -97,8 +128,21 @@ class Bulk(unittest.TestCase):
         self.assertEqual(run(self.db, root=self.root), dict(changed=2, duplicate_titles=1, protected=1))
         self.assertEqual(self.db.total_changes, writes)
         self.assertFalse((self.root / "backups").exists())
-        with next(self.root.glob("logs/*.csv")).open(encoding="utf-8-sig") as stream:
+        with next(self.root.glob("logs/*[0-9].csv")).open(encoding="utf-8-sig") as stream:
             self.assertEqual([row["id"] for row in csv.DictReader(stream, delimiter=";")], ["1", "3", "4"])
+
+    def test_duplicate_members_include_unselected_rows(self):
+        self.db.execute("UPDATE recipe_rewrite SET dish_name_variant='soup' WHERE id=5")
+        writes = self.db.total_changes
+        result = run(self.db, root=self.root, ids={1}, include_draft=True)
+        self.assertEqual(result["duplicate_titles"], 1)
+        self.assertEqual(self.db.total_changes, writes)
+        with next(self.root.glob("logs/*_dups.csv")).open(encoding="utf-8-sig") as stream:
+            self.assertEqual(list(csv.reader(stream, delimiter=";")), [
+                ["стало", "id", "recipe_id", "status"],
+                ["Soup", "1", "99", "active"], ["Soup", "2", "99", "active"],
+                ["soup", "5", "99", "draft"],
+            ])
 
     def test_apply_and_restore(self):
         result = run(self.db, ids={1, 4, 5, 6, 7, 8}, root=self.root, apply=True)

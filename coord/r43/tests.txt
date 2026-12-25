@@ -1,0 +1,78 @@
+﻿tests\test_r41_clean_titles.py
+C:\Users\Garry\AppData\Local\Temp\tmpzh52njk7\backups\clean_titles_20261225_212325_714750.jsonl
+test_apply_and_restore (__main__.Bulk.test_apply_and_restore) ... ok
+test_batch_conflict (__main__.Bulk.test_batch_conflict) ... ok
+C:\Users\Garry\AppData\Local\Temp\tmpzh52njk7\logs\clean_titles_20261225_212325_714750.csv
+C:\Users\Garry\AppData\Local\Temp\tmptd0nxu_0\backups\clean_titles_20261225_212325_723871.jsonl
+test_draft_and_conflict (__main__.Bulk.test_draft_and_conflict) ... ok
+test_duplicate_members_include_unselected_rows (__main__.Bulk.test_duplicate_members_include_unselected_rows) ... ok
+test_preview (__main__.Bulk.test_preview) ... ok
+test_cleanup (__main__.Titles.test_cleanup) ... ok
+test_protection (__main__.Titles.test_protection) ... ok
+test_save_titles (__main__.Titles.test_save_titles) ... ok
+----------------------------------------------------------------------
+Ran 8 tests in 0.182s
+OK
+C:\Users\Garry\AppData\Local\Temp\tmptd0nxu_0\logs\clean_titles_20261225_212325_723871.csv
+C:\Users\Garry\AppData\Local\Temp\tmpmlktzc3f\logs\clean_titles_20261225_212325_730335_dups.csv
+C:\Users\Garry\AppData\Local\Temp\tmpmlktzc3f\logs\clean_titles_20261225_212325_730335.csv
+C:\Users\Garry\AppData\Local\Temp\tmpatu8ef_1\logs\clean_titles_20261225_212325_742484_dups.csv
+C:\Users\Garry\AppData\Local\Temp\tmpatu8ef_1\logs\clean_titles_20261225_212325_742484.csv
+exit=0
+tests\test_name_normalize.py
+OK   1. Low Carb with space -> Low-Carb
+OK   idempotent: 1. Low Carb with space -> Low-Carb
+OK   2. ALL CAPS LOW CARB -> Low-Carb + Title Case
+OK   idempotent: 2. ALL CAPS LOW CARB -> Low-Carb + Title Case
+OK   3. lowercase (low-carb) in parens
+OK   idempotent: 3. lowercase (low-carb) in parens
+OK   4. ALL CAPS with ampersand
+OK   idempotent: 4. ALL CAPS with ampersand
+OK   5. ALL CAPS with small words to/and
+OK   idempotent: 5. ALL CAPS with small words to/and
+OK   6. ALL CAPS with BBQ abbreviation
+OK   idempotent: 6. ALL CAPS with BBQ abbreviation
+OK   7. ALL CAPS hyphenated NO-BAKE
+OK   idempotent: 7. ALL CAPS hyphenated NO-BAKE
+OK   8. Quotes and braces with ALL CAPS
+OK   idempotent: 8. Quotes and braces with ALL CAPS
+OK   9. ALL CAPS BEST in mixed title -> Title Case
+OK   idempotent: 9. ALL CAPS BEST in mixed title -> Title Case
+OK   10. Possessive ALL CAPS CHICKEN'S -> Chicken's
+OK   idempotent: 10. Possessive ALL CAPS CHICKEN'S -> Chicken's
+OK   11. NBSP and U+202F in Low Carb
+OK   idempotent: 11. NBSP and U+202F in Low Carb
+OK   12. Small word after colon/paren/dash capitalized
+OK   idempotent: 12. Small word after colon/paren/dash capitalized
+OK   13. Small words in middle lowercased
+OK   idempotent: 13. Small words in middle lowercased
+OK   14. Abbreviations BLT, MCT, PB, NYC, USA, UK, DIY, TV
+OK   idempotent: 14. Abbreviations BLT, MCT, PB, NYC, USA, UK, DIY, TV
+OK   15. Hyphenated lowercase parts capitalized
+OK   idempotent: 15. Hyphenated lowercase parts capitalized
+OK   16. Mixed-case brand/word preserved
+OK   idempotent: 16. Mixed-case brand/word preserved
+OK   17. French 'de' small word lowercased
+OK   idempotent: 17. French 'de' small word lowercased
+OK   18. Empty and whitespace-only string
+OK   idempotent: 18. Empty and whitespace-only string
+OK   fr_FR 1. Poulet à la crème (preserved)
+OK   idempotent: fr_FR 1. Poulet à la crème (preserved)
+OK   de_DE 2. Käsekuchen mit Himbeeren (preserved)
+OK   idempotent: de_DE 2. Käsekuchen mit Himbeeren (preserved)
+OK   de_DE 3. Low-Carb Brot (preserved)
+OK   idempotent: de_DE 3. Low-Carb Brot (preserved)
+OK   fr_FR 4. NBSP and U+202F normalized, case preserved
+OK   idempotent: fr_FR 4. NBSP and U+202F normalized, case preserved
+OK   fr_FR 5. ALL CAPS preserved + strip
+OK   idempotent: fr_FR 5. ALL CAPS preserved + strip
+OK   de_DE 6. lowercase low carb not forced to Low-Carb
+OK   idempotent: de_DE 6. lowercase low carb not forced to Low-Carb
+OK   dish_name.yaml loads required abbreviations
+OK   dish_name.yaml loads required small words
+OK   rewr-transl.py imports normalize_dish_name
+OK   save_adapted_recipe normalizes dish_name_variant with en_US
+OK   save_rewritten_recipe (translate) normalizes dish_name_variant with TARGET_LOCALE
+
+ИТОГО name_normalize: все тесты пройдены
+exit=0
