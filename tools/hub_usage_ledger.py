@@ -11,12 +11,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+import sys
+
+sys.path.insert(0, r"C:\kdp\shared")
+import ledger_lock
+import pricing_rates
+
 DEFAULT_HUB_USAGE_LEDGER = r"C:\kdp\_hub\api_usage\usage.jsonl"
 DEFAULT_HUB_QUOTA_STATE = r"C:\kdp\_hub\api_usage\quota_state.json"
 DEFAULT_HUB_PRICING_PATH = r"C:\kdp\_hub\api_usage\pricing.json"
 SCHEMA_VERSION = 1
 VALID_EVENT_STATUSES = ("attempt", "ok", "error", "spend_cap_reached")
-FALLBACK_PRICING_USD_PER_MILLION: tuple[float, float, float] = (0.75, 3.75, 0.075)
 PRICING_SOURCE_NAME = "pricing.json"
 _PRICING_CACHE: dict[str, dict[str, Any]] = {}
 
@@ -75,84 +80,36 @@ def load_pricing_config(
     pricing_path: str | Path | None = None,
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
-    """Читает и кэширует тарифы из pricing.json; при ошибке логирует WARNING и откатывается на 0.75/3.75."""
-    log = logger or logging.getLogger(__name__)
-    p_path = resolve_hub_pricing_path(pricing_path)
-    cache_key = str(p_path) if p_path is not None else "__DISABLED__"
-    cached = _PRICING_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    path = resolve_hub_pricing_path(pricing_path)
+    if path is None:
+        return {}
+    key = str(path)
+    if key not in _PRICING_CACHE:
+        try:
+            _PRICING_CACHE[key] = pricing_rates.load_pricing(path)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            (logger or logging.getLogger(__name__)).warning("pricing.json: %s", exc)
+            return {}
+    return _PRICING_CACHE[key]
 
-    fallback = {
-        "models": {},
-        "default": FALLBACK_PRICING_USD_PER_MILLION,
-        "from_file": False,
-        "source": None,
-    }
-    if p_path is None:
-        log.warning("Путь к pricing.json отключён — использую тарифы по умолчанию (0.75/3.75, cached=10%).")
-        _PRICING_CACHE[cache_key] = fallback
-        return fallback
 
+def get_model_pricing(model_name, pricing_path=None, logger=None, *, now=None):
+    instant = now or datetime.now(timezone.utc)
+    cfg = load_pricing_config(pricing_path, logger)
     try:
-        raw = json.loads(p_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise ValueError("ожидался JSON-объект")
-        raw_models = raw.get("models")
-        if not isinstance(raw_models, dict) or not raw_models:
-            raise ValueError("отсутствует или пуст блок 'models'")
-        models: dict[str, tuple[float, float, float]] = {}
-        raw_entries: dict[str, dict[str, Any]] = {}
-        for m_name, entry in raw_models.items():
-            if not isinstance(entry, dict):
-                raise ValueError(f"некорректная запись модели {m_name!r}")
-            in_p = float(entry["input_usd_per_1m"])
-            out_p = float(entry["output_usd_per_1m"])
-            raw_cached = entry.get("cached_input_usd_per_1m")
-            cached_p = float(raw_cached) if raw_cached is not None else round(in_p * 0.1, 6)
-            models[str(m_name)] = (in_p, out_p, cached_p)
-            raw_entries[str(m_name)] = entry
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        log.warning(
-            f"Не удалось загрузить pricing.json ({p_path}): {exc} — "
-            "использую тарифы по умолчанию (0.75/3.75, cached=10%)."
-        )
-        _PRICING_CACHE[cache_key] = fallback
-        return fallback
-
-    cfg = {
-        "models": models,
-        "raw_entries": raw_entries,
-        "default": models.get("default", FALLBACK_PRICING_USD_PER_MILLION),
-        "from_file": True,
-        "source": PRICING_SOURCE_NAME,
-    }
-    _PRICING_CACHE[cache_key] = cfg
-    return cfg
-
-
-def get_model_pricing(
-    model_name: str,
-    pricing_path: str | Path | None = None,
-    logger: logging.Logger | None = None,
-) -> dict[str, Any]:
-    """Возвращает тарифы модели из pricing.json (или default/откат) и метаданные pricing_known/source/valid_until."""
-    cfg = load_pricing_config(pricing_path=pricing_path, logger=logger)
-    models = cfg["models"]
-    if cfg["from_file"] and model_name in models and model_name != "default":
-        in_p, out_p, cached_p = models[model_name]
-        known = True
-        source = cfg["source"]
-    else:
-        in_p, out_p, cached_p = cfg["default"]
-        known = False
-        source = None
+        rate = pricing_rates.select_rate(cfg, model_name, instant)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        rate = None
+    if rate is None:
+        (logger or logging.getLogger(__name__)).warning("%s: цена неизвестна", model_name)
     return {
-        "input_usd_per_1m": in_p,
-        "output_usd_per_1m": out_p,
-        "cached_input_usd_per_1m": cached_p,
-        "pricing_known": known,
-        "pricing_source": source,
+        "timestamp": instant,
+        "rate": rate,
+        "input_usd_per_1m": rate.input_usd_per_1m if rate else None,
+        "output_usd_per_1m": rate.output_usd_per_1m if rate else None,
+        "cached_input_usd_per_1m": rate.cached_input_usd_per_1m if rate else None,
+        "pricing_known": rate is not None,
+        "pricing_source": PRICING_SOURCE_NAME if rate else None,
         "pricing_valid_until": None,
     }
 
@@ -183,29 +140,9 @@ def get_deepseek_pricing(
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
     """Возвращает тарифы DeepSeek (peak / off_peak) из pricing.json."""
-    period = get_pricing_period(now)
-    cfg = load_pricing_config(pricing_path=pricing_path, logger=logger)
-    base = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
-    raw_entries = cfg.get("raw_entries") or {}
-    entry = raw_entries.get(model_name) if cfg.get("from_file") else None
-    section = entry.get(period) if isinstance(entry, dict) else None
-    if isinstance(section, dict):
-        in_p = float(section.get("input_usd_per_1m", base["input_usd_per_1m"]))
-        out_p = float(section.get("output_usd_per_1m", base["output_usd_per_1m"]))
-        cached_p = float(section.get("cached_input_usd_per_1m", base["cached_input_usd_per_1m"]))
-    else:
-        in_p = float(base["input_usd_per_1m"])
-        out_p = float(base["output_usd_per_1m"])
-        cached_p = float(base["cached_input_usd_per_1m"])
-    return {
-        "input_usd_per_1m": in_p,
-        "output_usd_per_1m": out_p,
-        "cached_input_usd_per_1m": cached_p,
-        "pricing_period": period,
-        "pricing_known": bool(base["pricing_known"]),
-        "pricing_source": base["pricing_source"],
-        "pricing_valid_until": base["pricing_valid_until"],
-    }
+    pricing = get_model_pricing(model_name, pricing_path, logger, now=now)
+    pricing["pricing_period"] = get_pricing_period(pricing["timestamp"])
+    return pricing
 
 
 def estimate_prompt_cost_usd(
@@ -242,17 +179,18 @@ def estimate_wave_cost_usd(
     *,
     pricing_path: str | Path | None = None,
     logger: logging.Logger | None = None,
-) -> float:
+) -> float | None:
     """Оценивает стоимость волны по числу рецептов и тарифам модели."""
     if recipe_count <= 0:
         return 0.0
     if pricing_table is not None:
-        in_price, out_price = pricing_table.get(
-            model_name,
-            (FALLBACK_PRICING_USD_PER_MILLION[0], FALLBACK_PRICING_USD_PER_MILLION[1]),
-        )
+        if model_name not in pricing_table:
+            return None
+        in_price, out_price = pricing_table[model_name]
     else:
         pricing = get_model_pricing(model_name, pricing_path=pricing_path, logger=logger)
+        if not pricing["pricing_known"]:
+            return None
         in_price = float(pricing["input_usd_per_1m"])
         out_price = float(pricing["output_usd_per_1m"])
     est_in = 1500 * int(recipe_count)
@@ -424,6 +362,8 @@ def build_usage_event(
     pricing_period: str = "standard",
     prompt_cache_hit_tokens: int | None = None,
     prompt_cache_miss_tokens: int | None = None,
+    timestamp: datetime | str | None = None,
+    pricing_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Формирует событие реестра usage.jsonl формата schema_version 1."""
     status_clean = (status or "ok").strip().lower()
@@ -432,7 +372,19 @@ def build_usage_event(
     in_tok = int(input_tokens or 0)
     cached_tok = int(cached_content_tokens or 0)
     billable_in = max(0, in_tok - cached_tok)
-    cost_val = round(float(cost_usd), 6) if (pricing_known and cost_usd is not None) else None
+    instant = timestamp or datetime.now(timezone.utc)
+    ts = instant.isoformat(timespec="seconds") if isinstance(instant, datetime) else instant
+    try:
+        amount, pricing_known = pricing_rates.price_event(
+            load_pricing_config(pricing_path), model, ts, in_tok, cached_tok,
+            int(billable_output_tokens or 0),  # already includes thinking
+        )
+    except (KeyError, ValueError, TypeError, AttributeError):
+        amount, pricing_known = None, False
+    if status_clean == "ok":
+        cost_usd = amount
+    pricing_source = PRICING_SOURCE_NAME if pricing_known else None
+    cost_val = round(cost_usd, 6) if pricing_known and cost_usd is not None else None
     elapsed_val = round(float(elapsed_seconds), 3) if elapsed_seconds is not None else None
     mode_clean = (app_mode or "unknown").strip().lower()
     tl_clean = (thinking_level or "").strip().lower() or None
@@ -447,7 +399,7 @@ def build_usage_event(
         "event_id": str(uuid.uuid4()),
         "attempt_id": aid_val,
         "status": status_clean,
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": ts,
         "run_id": str(run_id or ""),
         "consumer": "rewrite",
         "provider": provider_clean,
@@ -501,26 +453,9 @@ def append_usage_event(
     target = resolve_hub_ledger_path(ledger_path)
     if target is None:
         return False
-
-    payload = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-    fd: int | None = None
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-        if hasattr(os, "O_BINARY"):
-            flags |= os.O_BINARY
-        fd = os.open(str(target), flags, 0o666)
-        written = os.write(fd, payload)
-        if written != len(payload):
-            log.warning(f"Неполная запись в общий реестр {target}: записано {written} из {len(payload)} байт")
-            return False
+        ledger_lock.append_jsonl_locked(target, event)
         return True
     except OSError as exc:
         log.warning(f"Не удалось записать событие в общий реестр {target}: {exc}")
         return False
-    finally:
-        if fd is not None:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
