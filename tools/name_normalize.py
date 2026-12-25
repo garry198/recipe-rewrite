@@ -162,8 +162,19 @@ def normalize_dish_name(
 
 
 _KETO = re.compile(r"\bketo(?:[-\s]+friendly)?\b", re.I)
-_RECIPE_END = re.compile(r"\brecipe\s*$", re.I)
-_EDGE = re.compile(r"^(?:[-–—,:&\s]+|(?:and|with)\b)|(?:[-–—,:&\s]+|\b(?:and|with))$", re.I)
+_RECIPE = re.compile(r"\brecipe\s*$", re.I)
+# Keep the section break in "Soup - Keto and GF", dropping the conjunction.
+_LABEL = re.compile(
+    rf"(?P<section>[-–—|:])\s*{_KETO.pattern}\s*(?:and\b|&)"
+    rf"|(?:(?:[-–—|,&/]|\band\b)\s*)?(?:{_KETO.pattern}|{_RECIPE.pattern})(?:-(?=\w))?", re.I
+)
+_EDGE_PART = r"(?:[-–—|,:&/]|\b(?:and|with|for)\b)"
+_LEFT_EDGE = re.compile(
+    rf"^\s*(?:{_EDGE_PART}\s*)*|(?<=[(\[{{])\s*(?:(?:[-–—|,:&/]|\band\b)\s*)*", re.I
+)
+_RIGHT_EDGE = re.compile(rf"(?:\s*{_EDGE_PART})*\s*(?=$|[)\]}}!?])", re.I)
+_EMPTY_GROUP = re.compile(r"\(\)|\[\]|\{\}")
+_LIST_GAP = re.compile(r"([,&])(?:\s*[,&])+(?=[^()[\]{}]*[)\]}])")
 _STOP_TITLES = {"recipe", "easy", "best", "quick", "simple", "the"}
 
 
@@ -171,20 +182,23 @@ def title_cleanup(name: str, locale: str = "en_US") -> tuple[str, str]:
     """Return the title and the reason for the audit CSV."""
     if locale != "en_US" or not name:
         return name, ""
-    text, keto = _KETO.subn(" ", name)
-    if not keto and not _RECIPE_END.search(text):
+    reasons = [label for label, pattern in (("Keto", _KETO), ("Recipe", _RECIPE))
+               if pattern.search(name)]
+    if not reasons:
         return name, ""
-    reasons = ["Keto"] if keto else []
-    # Removing a suffix can expose another suffix or a dangling conjunction.
+    text = name
+    text = _LABEL.sub(lambda m: (m["section"] or "") + " ", text)
+    # Empty nested groups can expose another separator at either edge.
     while True:
         previous = text
-        text = _EDGE.sub("", text)
-        text, recipe = _RECIPE_END.subn("", text)
-        if recipe and "Recipe" not in reasons:
-            reasons.append("Recipe")
+        text = _LEFT_EDGE.sub("", text)
+        text = _RIGHT_EDGE.sub("", text)
+        text = _EMPTY_GROUP.sub(" ", text)
+        text = _LIST_GAP.sub(r"\1", text)
+        text = re.sub(r"([-–—])\s+and\b", r"\1", text, flags=re.I)
         if previous == text:
             break
-    text = " ".join(text.split())
+    text = re.sub(r"\s+,", ",", " ".join(text.split()))
     if _letter_count(text) < 2 or text.casefold() in _STOP_TITLES:
         return name, "protected"
     return normalize_dish_name(text), " + ".join(reasons)
