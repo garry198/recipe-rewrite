@@ -34,6 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 try:
     from checks import (
         CHECKS_VERSION,
+        brand_check,
+        safety_temp_check,
         fidelity_check,
         fix_safety_temps,
         form_check,
@@ -217,7 +219,7 @@ EXPECTED_CSV_HEADER = [
     "Prep Time (min)", "Cook Time (min)",
     "Previous Ingredients", "Rewritten Ingredients",
     "Previous Instructions", "Rewritten Instructions",
-    "recipe_id", "recipe_rewrite_id", "Status",
+    "Warnings", "recipe_id", "recipe_rewrite_id", "Status",
 ]
 
 
@@ -1615,6 +1617,7 @@ def append_csv_batch(filepath: Path, batch_data: list[tuple[dict, RewrittenRecip
             rewritten.ingredients_list if rewritten else "",
             previous.get("cooking_instructions", ""),
             rewritten.cooking_instructions if rewritten else "",
+            previous.get("_csv_warnings", ""),
             previous["recipe_id"],
             rewrite_id_out if rewrite_id_out is not None else "",
             status_note,
@@ -2896,6 +2899,8 @@ def validate_and_fix_rewrite(item: RewrittenRecipe, src_row: dict[str, Any]) -> 
     if vg:
         warns.append(f"остались расплывчатые единицы: {vg}")
 
+    warns.extend(safety_temp_check(item.ingredients_list, item.cooking_instructions))
+    warns.extend(brand_check(item.ingredients_list, item.cooking_instructions, item.dish_name))
     return warns
 
 
@@ -3413,6 +3418,7 @@ def main() -> int:
             api_requests: list[int] = []
             eligible_ids: list[int] = []
             result_by_id: dict[int, RewrittenRecipe] = {}
+            warnings_by_id: dict[int, str] = {}
             cache_hits: dict[int, RewrittenRecipe] = {}
 
             try:
@@ -3506,6 +3512,7 @@ def main() -> int:
                     for rid in list(cache_hits.keys()):
                         item = cache_hits[rid]
                         warns = validate_and_fix_rewrite(item, rows_by_id[rid])
+                        warnings_by_id[rid] = " | ".join(warns)
                         for w in warns:
                             LOGGER.warning(f"ID {rid} (CACHE): {w}")
                         result_by_id[rid] = item
@@ -3742,6 +3749,7 @@ def main() -> int:
                                     warns = validate_and_fix_rewrite(
                                         item, rows_by_id[item.rewrite_row_id],
                                     )
+                                    warnings_by_id[item.rewrite_row_id] = " | ".join(warns)
                                     for w in warns:
                                         LOGGER.warning(f"ID {item.rewrite_row_id} (API): {w}")
 
@@ -3929,7 +3937,8 @@ def main() -> int:
                             "ingredients_after": rewritten.ingredients_list,
                         })
 
-                    csv_buffer.append((rows_by_id[rid], rewritten, saved_id, save_status))
+                    csv_source = dict(rows_by_id[rid], _csv_warnings=warnings_by_id.get(rid, ""))
+                    csv_buffer.append((csv_source, rewritten, saved_id, save_status))
 
                 if not DRY_RUN and not PILOT_MODE:
                     total_saved_ids += commit_batch_with_ids(connection, ids_out_file, batch_saved_ids)
