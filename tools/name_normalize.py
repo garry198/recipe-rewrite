@@ -159,3 +159,36 @@ def normalize_dish_name(
     # Правило 1: любые варианты «low carb» / «low-carb» (после нормализации NBSP) -> «Low-Carb»
     result = _LOW_CARB_RE.sub("Low-Carb", result)
     return result
+
+
+_KETO = re.compile(r"\bketo(?:[-\s]+friendly)?\b", re.I)
+_RECIPE_END = re.compile(r"\brecipe\s*$", re.I)
+_EDGE = re.compile(r"^(?:[-–—,:&\s]+|(?:and|with)\b)|(?:[-–—,:&\s]+|\b(?:and|with))$", re.I)
+_STOP_TITLES = {"recipe", "easy", "best", "quick", "simple", "the"}
+
+
+def title_cleanup(name: str, locale: str = "en_US") -> tuple[str, str]:
+    """Return the title and the reason for the audit CSV."""
+    if locale != "en_US" or not name:
+        return name, ""
+    text, keto = _KETO.subn(" ", name)
+    if not keto and not _RECIPE_END.search(text):
+        return name, ""
+    reasons = ["Keto"] if keto else []
+    # Removing a suffix can expose another suffix or a dangling conjunction.
+    while True:
+        previous = text
+        text = _EDGE.sub("", text)
+        text, recipe = _RECIPE_END.subn("", text)
+        if recipe and "Recipe" not in reasons:
+            reasons.append("Recipe")
+        if previous == text:
+            break
+    text = " ".join(text.split())
+    if _letter_count(text) < 2 or text.casefold() in _STOP_TITLES:
+        return name, "protected"
+    return normalize_dish_name(text), " + ".join(reasons)
+
+
+def clean_dish_title(name: str, locale: str = "en_US") -> str:
+    return title_cleanup(name, locale)[0]
