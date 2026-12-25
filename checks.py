@@ -218,6 +218,32 @@ def safety_temp_check(ingredients: str, instructions: str) -> list[str]:
     return warnings
 
 
+BRAND_TERMS = {
+    "Old Bay": "seafood seasoning",
+    "Sriracha": "chili garlic sauce",
+    "Worcestershire": "savory fermented sauce",
+    "ranch seasoning": "herb and garlic seasoning",
+    "prosciutto di Parma": "dry-cured ham",
+    "goats cheese": "goat cheese",
+    "Tabasco": "hot pepper sauce",
+    "Kikkoman": "soy sauce",
+    "Hellmann": "mayonnaise",
+    "Frank's": "hot sauce",
+    "Heinz": "ketchup",
+}
+
+
+def brand_check(ingredients: str, instructions: str, dish_name: str = "") -> list[str]:
+    """Одна подсказка на термин независимо от числа упоминаний."""
+    fields = [s.replace("’", "'") for s in (ingredients, instructions, dish_name)]
+    warnings = []
+    for term, replacement in BRAND_TERMS.items():
+        pattern = r"\b" + r"\s+".join(map(re.escape, term.split())) + r"\b"
+        if any(re.search(pattern, field, re.I) for field in fields):
+            warnings.append(f"BRAND: {term} → {replacement}")
+    return warnings
+
+
 # ---------- 3. Шаги подготовки из ингредиентов должны быть в методе ----------
 # Каждый ключ — «ярлык» для лога, значение — регулярка форм подготовки.
 # Важно: ищем осмысленные формы, а не просто первое слово (иначе 'pat dry'
