@@ -3,7 +3,7 @@ import argparse
 import csv
 import json
 import sys
-from collections import Counter
+from collections import defaultdict
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -40,18 +40,18 @@ def run(db, *, ids=None, include_draft=False, apply=False, root=ROOT):
     report = root / "logs" / f"clean_titles_{stamp}.csv"
     report.parent.mkdir(parents=True, exist_ok=True)
     changes, backup = [], []
-    counts = Counter()
+    groups = defaultdict(list)
     protected = 0
     # Include unselected rows in collision detection, never in the update list.
     with closing(db.cursor()) as cur:
-        cur.execute(f"""SELECT id, recipe_id, dish_name_variant, updated_at
+        cur.execute(f"""SELECT id, recipe_id, dish_name_variant, updated_at, status
                         FROM recipe_rewrite WHERE {SCOPE} ORDER BY id""", (int(include_draft),))
         rows = cur.fetchall()
     db.rollback()  # end the read transaction before backup
     with report.open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream, delimiter=";")
         writer.writerow(["id", "recipe_id", "было", "стало", "причина"])
-        for rid, recipe_id, old, updated in rows:
+        for rid, recipe_id, old, updated, status in rows:
             new = old
             if ids is None or rid in ids:
                 new, reason = title_cleanup(old)
@@ -62,9 +62,17 @@ def run(db, *, ids=None, include_draft=False, apply=False, root=ROOT):
                     changes.append((rid, old, new))
                     backup.append(dict(id=rid, dish_name_variant=old, updated_at=updated))
             if new:
-                counts[new.casefold()] += 1
+                groups[new.casefold()].append((new, rid, recipe_id, status))
 
-    duplicates = {new.casefold() for _, _, new in changes if counts[new.casefold()] > 1}
+    duplicates = {new.casefold() for _, _, new in changes if len(groups[new.casefold()]) > 1}
+    if not apply:
+        preview = report.with_name(f"{report.stem}_dups.csv")
+        with preview.open("x", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream, delimiter=";")
+            writer.writerow(["стало", "id", "recipe_id", "status"])
+            for key in sorted(duplicates):
+                writer.writerows(groups[key])
+        print(preview)
     if apply and changes:
         path = root / "backups" / f"clean_titles_{stamp}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
