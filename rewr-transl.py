@@ -71,7 +71,7 @@ from tools.deepseek_client import (  # noqa: E402
     DeepSeekClient,
     resolve_deepseek_api_key,
 )
-from tools.name_normalize import normalize_dish_name  # noqa: E402
+from tools.name_normalize import normalize_dish_name, clean_dish_title  # noqa: E402
 from tools.pilot_helper import build_pilot_record, write_pilot_outputs  # noqa: E402
 
 # ================= НАСТРОЙКА ЛОГОВ =================
@@ -2213,6 +2213,8 @@ def save_adapted_recipe(
     _norm_dn = globals().get("normalize_dish_name")
     raw_dish_name = source_row.get("dish_name") or ""
     dish_name_out = _norm_dn(raw_dish_name, locale="en_US") if _norm_dn else raw_dish_name
+    if _norm_dn and locale == "en_US":
+        dish_name_out = clean_dish_title(dish_name_out)
     params = (
         int(source_row["recipe_id"]),
         market,
@@ -2298,6 +2300,8 @@ def save_rewritten_recipe(connection: mariadb.Connection, source_row_id: int, da
         elif APP_MODE == "translate":
             _norm_dn = globals().get("normalize_dish_name")
             dish_name_out = _norm_dn(data.dish_name, locale=TARGET_LOCALE) if _norm_dn else data.dish_name
+            if _norm_dn and TARGET_LOCALE == "en_US":
+                dish_name_out = clean_dish_title(dish_name_out)
             cursor.execute(build_translate_insert_sql(), (
                 TARGET_MARKET, TARGET_LOCALE, TRANSLATE_STATUS, dish_name_out, data.ingredients_list,
                 data.cooking_instructions, instructions_hash, TARGET_CURRENCY,
