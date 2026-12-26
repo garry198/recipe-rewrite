@@ -147,6 +147,7 @@ API_RETRY_BACKOFF = [
 API_SPLIT_ON_FAIL = os.getenv("API_SPLIT_ON_FAIL", "1").lower() in {"1", "true", "yes", "on"}
 MAX_RUN_COST_USD = float(os.getenv("MAX_RUN_COST_USD", "0"))
 OVERLAP_REPAIR = os.getenv("OVERLAP_REPAIR", "1").strip() == "1"
+OVERLAP_REPAIR_DEBUG = os.getenv("OVERLAP_REPAIR_DEBUG", "0").strip() == "1"
 OVERLAP_REPAIR_MIN_WORDS = max(1, int(os.getenv("OVERLAP_REPAIR_MIN_WORDS", "8")))
 REPAIR_PROMPT_VERSION = "v1"
 DRY_RUN = os.getenv("DRY_RUN", "true").lower() in {"1", "true", "yes", "on"}
@@ -3009,6 +3010,25 @@ def evaluate_repair(item, row, blocks, answer, best):
     return "no_gain", "no_improvement", best
 
 
+class RepairParseError(ValueError):
+    def __init__(self, response):
+        super().__init__("Invalid repair response")
+        self.response = response
+
+
+def write_repair_debug(rid, original, answer, spans, outcome, reason, before, after):
+    directory = BASE_DIR / "logs" / "overlap_repair" / (
+        SESSION_TRACKER.run_ts or datetime.now().strftime("%Y%m%d_%H%M%S"))
+    data = dict(original=original, response=answer, spans=spans, result=outcome,
+                reason=reason, before=before, after=after)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{rid}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                                                encoding="utf-8")
+    except OSError:
+        LOGGER.warning("ID %s: не удалось записать диагностику overlap_repair", rid)
+
+
 def repair_overlap(item, row, stats, request):
     from checks import find_overlap_spans, source_overlap_check
     if not OVERLAP_REPAIR or APP_MODE != "adapt" or LLM_PROVIDER not in ("deepseek", "gemini"):
@@ -3030,6 +3050,9 @@ def repair_overlap(item, row, stats, request):
     except SpendingCapExhaustedError:
         outcome, reason = "api_error", "other:spending_cap"
         raise
+    except RepairParseError as exc:
+        answer = exc.response
+        outcome, reason = "rejected", "parse_error"
     except (ValidationError, json.JSONDecodeError):
         outcome, reason = "rejected", "parse_error"
     except Exception as exc:
@@ -3040,6 +3063,8 @@ def repair_overlap(item, row, stats, request):
             outcome = "cache_hit"
         LOGGER.info("overlap_repair ID %s: результат=%s причина=%s было=%d стало=%d",
                     item.rewrite_row_id, outcome, reason, best, size)
+        if OVERLAP_REPAIR_DEBUG:
+            write_repair_debug(item.rewrite_row_id, original, answer, spans, outcome, reason, best, size)
     stats["remaining" if size >= OVERLAP_REPAIR_MIN_WORDS else "fixed"] += 1
     return source_overlap_check(source, item.cooking_instructions, OVERLAP_REPAIR_MIN_WORDS)
 
@@ -3096,7 +3121,10 @@ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot
         for k, v in dict(input_tokens=extra_in, output_tokens=extra_out, cached_tokens=cached or 0,
                          total_tokens=extra_in + extra_out, cost_usd=cost).items():
             pilot_usage[k] = pilot_usage.get(k, 0) + v
-    answer = InstructionRepair.model_validate_json(response.text)
+    try:
+        answer = InstructionRepair.model_validate_json(response.text)
+    except ValidationError as exc:
+        raise RepairParseError(response.text) from exc
     try:
         cache.write_text(answer.model_dump_json(), encoding="utf-8")
     except OSError:
