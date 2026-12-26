@@ -45,6 +45,125 @@ class RepairTests(unittest.TestCase):
     def repair(self):
         return rw.repair_overlap(self.item, self.row, self.stats, self.ask)
 
+    def check_reason(self, reason, outcome="rejected"):
+        old = self.item.cooking_instructions
+        with self.assertLogs(rw.LOGGER, level="INFO") as log:
+            self.repair()
+        events = [r.getMessage() for r in log.records if "overlap_repair ID" in r.getMessage()]
+        self.assertEqual(len(events), 1)
+        self.assertIn(f"ID 9374: результат={outcome} причина={reason} ", events[0])
+        if outcome != "fixed":
+            self.assertEqual(self.item.cooking_instructions, old)
+        return events[0]
+
+    def measure_change(self, replacement, reason):
+        tail = " Roast the pork for 15 minutes to 145°F."
+        self.item.cooking_instructions = self.row["cooking_instructions"] = PORK + tail
+        self.ask.return_value = FIX + " Roast the pork for " + replacement + "."
+        self.check_reason(reason)
+
+    def test_9374_numbers_changed(self):
+        self.measure_change("10 minutes to 145°F", "numbers_changed")
+
+    def test_9374_units_changed(self):
+        self.measure_change("15 hours to 145°F", "units_changed")
+
+    def test_9374_temperature_changed(self):
+        self.measure_change("15 minutes to 140°F", "temperature_changed")
+
+    def test_9374_order_changed(self):
+        self.item.cooking_instructions = self.row["cooking_instructions"] = PORK + " Roast. Rest."
+        self.ask.return_value = FIX + " Rest. Roast."
+        self.check_reason("order_changed")
+
+    def test_9374_prep_check_reason(self):
+        with patch.object(rw, "prep_check", return_value=["dice"]):
+            self.check_reason("prep_check")
+
+    def test_9374_ingredient_missing(self):
+        self.ask.return_value = FIX.replace("vegetables", "contents")
+        self.check_reason("ingredient_missing")
+
+    def test_9374_sentence_count_mismatch(self):
+        self.ask.return_value = FIX + "\nExtra."
+        self.check_reason("sentence_count_mismatch")
+
+    def test_9374_no_improvement(self):
+        self.ask.return_value = PORK
+        line = self.check_reason("no_improvement", "no_gain")
+        self.assertIn("было=14 стало=14", line)
+
+    def test_9374_parse_error(self):
+        self.ask.side_effect = rw.RepairParseError("{")
+        self.check_reason("parse_error")
+
+    def test_9374_api_error(self):
+        self.ask.side_effect = TimeoutError("secret")
+        self.assertNotIn("secret", self.check_reason("other:TimeoutError", "api_error"))
+
+    def test_9374_cache_and_summary(self):
+        def cached(*args):
+            self.stats["cache_hits"] += 1
+            return PORK
+        self.ask.side_effect = cached
+        line = self.check_reason("no_improvement", "cache_hit")
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "run.log"
+            log.write_text(line + "\n" + line.replace("9374", "9086"), encoding="utf-8")
+            out = write_wave_summary(Path(tmp) / "summary.md", log, {}, 0, "offline")
+            self.assertIn("no_improvement: 2", out.read_text(encoding="utf-8"))
+
+    def test_9374_debug(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rw, "BASE_DIR", Path(tmp)), \
+                patch.object(rw.SESSION_TRACKER, "run_ts", "20261226_212222"):
+            self.assertFalse(rw.OVERLAP_REPAIR_DEBUG)
+            self.ask.return_value = PORK
+            self.repair()
+            self.assertFalse(list(Path(tmp).iterdir()))
+            with patch.object(rw, "OVERLAP_REPAIR_DEBUG", True):
+                self.ask.return_value = FIX
+                self.check_reason("other:improved", "fixed")
+            data = json.loads((Path(tmp) / "logs/overlap_repair/20261226_212222/9374.json")
+                              .read_text(encoding="utf-8"))
+            self.assertEqual((data["original"], data["response"]), (self.old, FIX))
+            self.assertEqual(data["reason"], "other:improved")
+            self.assertEqual(data["spans"][0]["words"], data["before"])
+            self.assertTrue(0 < data["after"] < 8)
+
+    def test_9086_pork_chops_permutation(self):
+        old = "Roast the pork chops on the middle rack in the oven."
+        new = "The pork chops roast in the oven on the middle rack."
+        self.item.cooking_instructions = self.row["cooking_instructions"] = old
+        self.ask.return_value = new
+        with patch.object(rw, "validate_and_fix_rewrite", return_value=[]):
+            self.repair()
+        self.assertEqual(self.item.cooking_instructions, new)
+        self.assertEqual(rw.repair_difference("Sear then roast the pork chops.",
+                         "The pork chops roast then sear.", "pork chops"), "order_changed")
+
+    def test_9374_9086_pilot_pairs(self):
+        # Excerpts in order from 20261226_203914 and 20261226_212222.
+        pork = ("15 minutes, until the vegetables are browned and fork-tender and the pork "
+                "reaches an internal temperature of 145°F.")
+        chops = "If the chops are about 1 inch thick, preheat the oven to 400°F. "
+        pairs = [
+            ("Continue roasting for an additional " + pork, "Continue roasting for another " + pork, 11),
+            (chops + "Thin 1/2-inch chops can simply be seared.",
+             chops + "Thin chops, about 1/2 inch thick, can be cooked entirely on the stovetop.", 7),
+        ]
+        for a, b, count in pairs:
+            spans = find_overlap_spans(a, b, 1)
+            self.assertEqual(max(s["words"] for s in spans), count)
+            self.assertEqual(bool(find_overlap_spans(a, b)), count >= 8)
+
+    def test_9374_stock_phrases(self):
+        for phrase in ("internal temperature of 145°F", "reaches an internal temperature",
+                       "rest for 5 minutes before slicing", "rest for 3 minutes before serving",
+                       "until cooked through", "preheat the oven to 400°F"):
+            text = "Spread the mixture across the entire surface " + phrase
+            self.assertFalse(find_overlap_spans(text, text), phrase)
+            self.assertEqual(max(s["words"] for s in find_overlap_spans(text, text, 1)), 7)
+
     def test_9086_all_positions(self):
         spans = find_overlap_spans(SOURCE + " Then " + PORK, PILOT + " Next " + PORK, 8)
         self.assertEqual([s["sentences"] for s in spans], [[0, 1], [2]])
