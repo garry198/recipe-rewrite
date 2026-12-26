@@ -7,7 +7,7 @@ import yaml
 
 # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
 # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
-CHECKS_VERSION = "c13"
+CHECKS_VERSION = "c14"
 
 
 # ---------- 1. Проверка количеств в ингредиентах (рерайт) ----------
@@ -46,29 +46,44 @@ def _overlap_tokens(text):
         yield word, match.start(), match.end()
 
 
-def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
-    """Track lengths of matching suffixes, keeping only the previous row."""
+def instruction_sentences(text):
+    """Half-open character ranges, excluding whitespace between sentences."""
+    return [m.span() for m in re.finditer(r"\S.*?(?:(?<=[.!?])(?=\s)|(?=\s*(?:\n|\Z)))", text)]
+
+
+def find_overlap_spans(source_instructions, rewrite_instructions, min_words=8):
+    """Distinct maximal matches per alignment, including cross-sentence matches."""
+    sentences = instruction_sentences(rewrite_instructions or "")
     positions = {}
     for i, (word, _, _) in enumerate(_overlap_tokens(source_instructions)):
         positions.setdefault(word, set()).add(i)
     tokens = list(_overlap_tokens(rewrite_instructions))
     previous = {}
-    best = 0
-    fragment = ""
+    spans = {}
     for j, (word, _, end) in enumerate(tokens):
         current = {}
         for i in positions.get(word, ()):
             size = current[i] = previous.get(i - 1, 0) + 1
-            if size <= best or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
+            if size < min_words or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
                 continue
             start = j + 1 - size
             words = " ".join(t[0] for t in tokens[start:j + 1])
             rest = set(_STOCK_RE.sub(" ", words).split())
             if rest - _FOOD_WORDS - {"<number>", "<unit>", "and", "of", "for", "to"}:
-                best = size
-                fragment = " ".join(rewrite_instructions[tokens[start][1]:end].split())[:120]
+                begin = tokens[start][1]
+                spans[begin, end] = dict(start=begin, end=end, words=size,
+                    sentences=[k for k, (a, b) in enumerate(sentences) if a < end and begin < b])
         previous = current
-    return best, fragment
+    return list(spans.values())
+
+
+def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
+    spans = find_overlap_spans(source_instructions, rewrite_instructions, 1)
+    if not spans:
+        return 0, ""
+    best = max(spans, key=lambda s: s["words"])
+    fragment = rewrite_instructions[best["start"]:best["end"]]
+    return best["words"], " ".join(fragment.split())[:120]
 
 
 def source_overlap_check(source_instructions: str, rewrite_instructions: str, min_words: int = 8) -> str:

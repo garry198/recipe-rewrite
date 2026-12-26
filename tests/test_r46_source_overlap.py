@@ -27,7 +27,7 @@ PAIRS = [
 
 class SourceOverlapTests(unittest.TestCase):
     def test_10499_normalization(self):
-        self.assertEqual(CHECKS_VERSION, "c13")
+        self.assertEqual(CHECKS_VERSION, "c14")
         label = source_overlap_check(STEAK.upper(), PAIRS[0][2])
         self.assertTrue(label.startswith("SOURCE_OVERLAP: 17 words: "))
         long = source_overlap_check(STEAK * 4, STEAK * 4)
