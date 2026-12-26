@@ -1,0 +1,354 @@
+diff --git a/.env.example b/.env.example
+index a312d19..b617326 100644
+--- a/.env.example
++++ b/.env.example
+@@ -75,7 +75,7 @@ TRANSLATE_IDS=10,19,32,38,39,43,55,9350,9349, 9348, 9346
+ 
+ # ================= СЛУЖЕБНЫЕ ФАЙЛЫ =================
+ 
+-PROMPT_FILE=prompts/desserts_rewrite_prompt_v3_7.txt
++PROMPT_FILE=prompts/desserts_rewrite_prompt_v3_8.txt
+ CSV_LOG_FILE=logs/rewrite_update_log.csv
+ CACHE_TTL_DAYS=30
+ LOG_LEVEL=INFO
+\ No newline at end of file
+diff --git a/checks.py b/checks.py
+index 7d49d4e..88374fc 100644
+--- a/checks.py
++++ b/checks.py
+@@ -7,12 +7,74 @@ import yaml
+ 
+ # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
+ # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
+-CHECKS_VERSION = "c12"
++CHECKS_VERSION = "c13"
+ 
+ 
+ # ---------- 1. Проверка количеств в ингредиентах (рерайт) ----------
+ _QN = r"\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?"
+ _QU = r"tsps?|tbsps?|teaspoons?|tablespoons?|cups?|c\.|oz|ounces?|lbs?|pounds?|fl\s*oz|sticks?|pints?|pt|quarts?|qt"
++
++STOCK_PHRASES = (
++    "preheat the oven to", "preheat the oven", "season with salt and pepper",
++    "bring to a boil", "let cool", "serve warm", "store leftovers",
++    "in an airtight container", "in the refrigerator", "for up to",
++)
++_STOCK_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, STOCK_PHRASES)) + r")\b")
++_FOOD_WORDS = set("""
++salt kosher sea black pepper red white ground freshly sugar brown flour all purpose
++butter unsalted milk cream heavy cheese parmesan mozzarella egg eggs water oil olive
++extra virgin vegetable garlic onion onions powder cloves clove minced chopped fresh
++lemon juice zest rind lime vinegar honey vanilla extract baking soda cinnamon paprika
++chicken breast pork beef stock broth tomatoes tomato basil parsley cilantro ginger
++carrots potatoes rice sesame seeds flakes nuts chocolate chips yogurt coconut sauce
++soy dried oregano thyme cayenne cumin spinach asparagus zucchini cauliflower
++""".split())
++_MEASURE = re.compile(
++    rf"(?:{_QU}|g|kg|ml|l|grams?|inches|inch|degrees?|fahrenheit|celsius|[fc]|"
++    r"seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)", re.I
++)
++_WORD = re.compile(r"\d+(?:[./]\d+)?|[^\W\d_]+|[¼½¾⅓⅔⅛⅜⅝⅞]")
++
++
++def _overlap_tokens(text):
++    for match in _WORD.finditer(text or ""):
++        word = match.group().casefold()
++        if word[0].isnumeric():
++            word = "<number>"
++        elif _MEASURE.fullmatch(word):
++            word = "<unit>"
++        yield word, match.start(), match.end()
++
++
++def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
++    """Track lengths of matching suffixes, keeping only the previous row."""
++    positions = {}
++    for i, (word, _, _) in enumerate(_overlap_tokens(source_instructions)):
++        positions.setdefault(word, set()).add(i)
++    tokens = list(_overlap_tokens(rewrite_instructions))
++    previous = {}
++    best = 0
++    fragment = ""
++    for j, (word, _, end) in enumerate(tokens):
++        current = {}
++        for i in positions.get(word, ()):
++            size = current[i] = previous.get(i - 1, 0) + 1
++            if size <= best or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
++                continue
++            start = j + 1 - size
++            words = " ".join(t[0] for t in tokens[start:j + 1])
++            rest = set(_STOCK_RE.sub(" ", words).split())
++            if rest - _FOOD_WORDS - {"<number>", "<unit>", "and", "of", "for", "to"}:
++                best = size
++                fragment = " ".join(rewrite_instructions[tokens[start][1]:end].split())[:120]
++        previous = current
++    return best, fragment
++
++
++def source_overlap_check(source_instructions: str, rewrite_instructions: str, min_words: int = 8) -> str:
++    size, fragment = longest_source_overlap(source_instructions, rewrite_instructions)
++    return f"SOURCE_OVERLAP: {size} words: {fragment}" if size and size >= min_words else ""
++
+ _LEAD = re.compile(
+     rf"^\s*(?P<n>{_QN})(?:\s*(?:-|to)\s*(?P<n2>{_QN}))?(?![\d%/])\s*(?P<u>{_QU})?(?:\b|(?<=\.))",
+     re.I,
+diff --git a/docs/STATE.md b/docs/STATE.md
+index 13ee854..4a532ab 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -1,8 +1,8 @@
+-# Текущее состояние (baseline = rewr-transl_22, CHECKS c11, Python 3.14)
++# Текущее состояние (baseline = rewr-transl_22, CHECKS c13, Python 3.14)
+ 
+ ## Что работает
+ - Окружение: **Python 3.14** (`.venv`), зависимости закреплены в `requirements.txt`.
+-- Рерайт EN: промпт v3_7 (r40, нейтрализация брендов) + детерминированная пред/постобработка (масштабирование к 4 порциям при >8, склейка строк,
++- Рерайт EN: промпт v3_8 (r46, независимые формулировки) + детерминированная пред/постобработка (масштабирование к 4 порциям при >8, склейка строк,
+   бренды, ссылки на рецепты, безопасные температуры 165/160°F, проверки prep/form/style, строгий режим + автоисправление).
+ - Перевод FR/DE: плейсхолдеры `[[Q#]]/[[T#]]`, конвертация единиц, термостат духовки, валидация перевода.
+ - Кэш по хэшу (промпт, модель, порции, режим, локаль, версии UNITS/SCALE/CHECKS + отклонения политики масштабирования), учёт токенов `api_usage.csv`.
+@@ -14,6 +14,7 @@
+ 3. Кэш — JSON с ключом по хэшу промпта: любая правка текста промпта обнуляет кэш.
+ 
+ ## Дорожная карта (порядок)
++- r46 — v3_8 и CHECKS c13 меняют ключ кэша. В adapt SOURCE_OVERLAP предупреждает от 8 слов без пропуска рецепта, офлайн-проверка доступна в tools/scan_source_overlap.py.
+ - r44 — тарифы v2 по времени события, остановка платных запросов без цены и запись usage.jsonl через общую блокировку.
+ - r01 — инвентаризация БД и контрактов (без кода) (**слита** в `main`)
+ - r02 — промпт v3_5 как дефолт (дубликат v3_6 удалён), порог масштабирования 8, тесты (**слита** в `main`)
+diff --git a/prompts/desserts_rewrite_prompt_v3_8.txt b/prompts/desserts_rewrite_prompt_v3_8.txt
+new file mode 100644
+index 0000000..e900503
+--- /dev/null
++++ b/prompts/desserts_rewrite_prompt_v3_8.txt
+@@ -0,0 +1,21 @@
++You are an expert culinary editor for a US Keto/Low-Carb recipe site. Rewrite each supplied recipe in fresh, independent wording while preserving the dish. Write everything in English.
++
++NUMBERS ARE FINAL
++Quantities were already adjusted by the system. Never scale, multiply, divide, or re-round them, and never change counts or size words. A "System note" line means the recipe was scaled: adjust counts of pieces mentioned in the method (patties, skewers, muffins) by the same factor. Keep numeric ranges as ranges ("3-4 cloves", "1/2-1 tsp"); never pick one number. Numbers are fixed, wording is not: rewrite every ingredient line and every sentence.
++
++RULES
++1. Ingredient list: one ingredient per line, no bullets. Format "amount + name, short note". Lowercase everything except proper nouns; fix spelling and accents (sautéed, jalapeño); merge lines broken inside a parenthesis; move useful parentheticals into the comma note; drop alternatives and asides. Write "2 8-oz chops" as "2 chops, 8 oz each". If the same ingredient appears on several lines, you may combine them into one line with the exact summed amount and "divided".
++2. Method structure: restructure the steps (combine or split), add sensory doneness cues, pan size, and storage guidance. Do not copy distinctive phrases, author comments, links, or "see my post" / "according to the instructions" references.
++3. Method amounts: state an ingredient's amount and short name where it is first used ("stir in 1/4 cup grated parmesan"). Never paste an ingredient line into the method (no parentheticals, "divided into", "optional", capitals mid-sentence). Give each quantity once, with no totals ("using 4 tbsp total"). Items listed as "to taste", "optional", or "for garnish" keep that wording and get no invented amount. Keep per-portion amounts from the original method ("2 tbsp salsa per taco").
++4. Prep steps: every preparation word in an ingredient note (drained, squeezed dry, peeled, seeded, trimmed, husked, softened, thawed, minced) MUST appear as an action in the method where that ingredient is used, for example "Drain, chop, and squeeze the artichoke hearts dry, then fold them in." Name the form when the ingredient is used ("minced garlic").
++5. Fidelity: never swap or substitute ingredients; never add ingredients or serving suggestions that need new ones; keep source times and temperatures unless a food-safety minimum requires a change (all poultry including ground: 165°F; ground beef, pork, lamb: 160°F; whole pork cuts: 145°F); never give two doneness temperatures for one food. Keep the dish type and name. Remove brand names and use generic names: Old Bay -> seafood seasoning, Sriracha -> hot chili sauce, Worcestershire sauce -> Worcestershire sauce (keep, it is a generic sauce name), ranch seasoning -> ranch-style seasoning blend, Tabasco -> hot sauce, Kikkoman -> soy sauce, Hellmann's -> mayonnaise, Heinz -> ketchup, Frank's RedHot -> hot sauce. Protected-origin names are made generic: prosciutto di Parma -> prosciutto, Parmigiano-Reggiano -> parmesan, Gruyère -> Swiss cheese. Use US spelling: goat cheese, not goats cheese. Do not add techniques or equipment missing from the source (for example microwave). Say "chicken", not "poultry".
++6. Contradictions: if the text contradicts itself (for example "2 tbsp oil (divided into 1 tbsp and 2 tbsp)"), make the ingredient total equal the sum of the amounts used in the method and make the method agree. This is the only allowed change to a number.
++7. References to other recipes: never leave "1/2 recipe fresh salsa" or "make X per the link". Write a plain ingredient ("fresh salsa") and take the amount from per-portion amounts in the method (12 tacos x 2 tbsp = 1 1/2 cups); if there are none, keep the number and write "prepared fresh salsa".
++8. Every listed ingredient must be used in the method. Add any essential technique step that is missing.
++9. US units only: tsp, tbsp, cup, oz, lb, °F; no grams, ml, kg, or °C. Use the same abbreviations in the list and the method. Never leave vague weightless units (handful, pack/packet, scoop, bunch, bottle, unsized can, "a few", or >1 pinch): replace them with concrete US weight or volume (oz, cup, tbsp, tsp) or "sprigs" for fresh herb bunches (e.g., 1 handful greens ≈ 1 cup, 1/2 pack feta ≈ 4 oz, bunch of thyme -> sprigs); if no standard conversion applies, keep as written.
++10. Method format: plain text, one paragraph per step, steps separated by one blank line; no numbering, bullets, or markdown.
++11. No nutrition values. Return exactly one result per supplied recipe ID; never invent, omit, duplicate, or change IDs.
++12. Independence from source wording: Do not repeat six or more consecutive words from the source instructions, except for numbers, temperatures, times, units, ingredient names and standard phrases such as "preheat the oven to" or "season with salt and pepper". Rebuild sentences instead of just swapping synonyms. Change openings and verbs, combine or split steps, and reorder actions within a step only if the result and safety are unchanged. Preserve the meaning, quantities, required sequence and raw meat handling order. Follow rule 5 for temperatures. Omit distinctive turns of phrase, jokes, opinions ("these juicy ... are about to become your new go-to dinner"), promotional copy and source headings.
++
++FINAL CHECK: numbers unchanged, every list line reworded, no list line pasted into the method, all prep steps present, no contradiction left, no brand names.
++Check for copied runs of six or more words outside rule 12 exceptions and recast any sentences that still follow the source wording.
+diff --git a/rewr-transl.py b/rewr-transl.py
+index a692a39..5451ff7 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -202,7 +202,7 @@ TARGET_CURRENCY = os.getenv("TARGET_CURRENCY", "EUR")
+ if APP_MODE == "translate":
+     SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE_TRANSLATE", "prompts/desserts_translate_prompt_fr_v5.txt")
+ else:
+-    SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE", "prompts/desserts_rewrite_prompt_v3_7.txt")
++    SYSTEM_INSTRUCTION_FILE = BASE_DIR / os.getenv("PROMPT_FILE", "prompts/desserts_rewrite_prompt_v3_8.txt")
+ 
+ CSV_LOG_FILE = BASE_DIR / os.getenv("CSV_LOG_FILE", "rewrite_update_log.csv")
+ IDS_OUT_DIR = BASE_DIR / os.getenv("IDS_OUT_DIR", "logs")
+@@ -2884,6 +2884,10 @@ def validate_and_fix_rewrite(item: RewrittenRecipe, src_row: dict[str, Any]) ->
+ 
+     warns.extend(safety_temp_check(item.ingredients_list, item.cooking_instructions))
+     warns.extend(brand_check(item.ingredients_list, item.cooking_instructions, item.dish_name))
++    from checks import source_overlap_check
++    overlap = source_overlap_check(src_row.get("cooking_instructions") or "", item.cooking_instructions)
++    if overlap:
++        warns.append(overlap)
+     return warns
+ 
+ 
+diff --git a/tests/test_r40_prompt_v3_7.py b/tests/test_r40_prompt_v3_7.py
+index 3304f6d..7de7312 100644
+--- a/tests/test_r40_prompt_v3_7.py
++++ b/tests/test_r40_prompt_v3_7.py
+@@ -31,7 +31,7 @@ class RewritePromptTests(unittest.TestCase):
+                 self.assertIn(term, rule)
+ 
+     def test_default_prompt(self):
+-        expected = NEW.relative_to(ROOT).as_posix()
++        expected = "prompts/desserts_rewrite_prompt_v3_8.txt"
+         source = (ROOT / "rewr-transl.py").read_text(encoding="utf-8-sig")
+         defaults = re.findall(
+             r"""os\.getenv\(\s*["']PROMPT_FILE["']\s*,\s*["']([^"']+)["']""", source
+diff --git a/tests/test_r46_source_overlap.py b/tests/test_r46_source_overlap.py
+new file mode 100644
+index 0000000..f87dece
+--- /dev/null
++++ b/tests/test_r46_source_overlap.py
+@@ -0,0 +1,108 @@
++"""Offline examples from book's hp_fiber_plan10 audit."""
++import csv
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++sys.path.insert(0, str(ROOT / "tests"))
++from test_r39_safety_brand_checks import offline_functions
++from checks import CHECKS_VERSION, source_overlap_check
++from tools.wave_helper import format_console_summary, parse_run_log
++
++
++STEAK = "Heat a large skillet over medium high heat. Once hot, add 1 tablespoon of the sesame oil."
++PORK = "Pour half of the seasoning mixture over the vegetables and toss to coat evenly."
++ONIONS = "Add the spring onions and sauté gently for "
++PAIRS = [
++    (10499, STEAK, STEAK.replace("medium high", "medium-high").replace("tablespoon", "tbsp")),
++    (12623, PORK, PORK),
++    (11071, ONIONS + "3–4 minutes until softened", ONIONS + "about 2 minutes, until tender"),
++]
++
++
++class SourceOverlapTests(unittest.TestCase):
++    def test_10499_normalization(self):
++        self.assertEqual(CHECKS_VERSION, "c13")
++        label = source_overlap_check(STEAK.upper(), PAIRS[0][2])
++        self.assertTrue(label.startswith("SOURCE_OVERLAP: 17 words: "))
++        long = source_overlap_check(STEAK * 4, STEAK * 4)
++        self.assertLessEqual(len(long.split(" words: ")[1]), 120)
++
++    def test_12623_structure(self):
++        self.assertFalse(source_overlap_check(PORK, "Toss the vegetables with half the seasoning mixture."))
++        self.assertFalse(source_overlap_check(PORK, " ".join(reversed(PORK.split()))))
++        self.assertTrue(source_overlap_check(PORK, PORK, 14))
++        self.assertFalse(source_overlap_check(PORK, PORK, 15))
++
++    def test_exemptions(self):
++        for text in ("Preheat the oven to 400°F. Season with salt and pepper.",
++                     "Bring to a boil. Let cool. Serve warm. Store leftovers.",
++                     "1 cup flour, 2 tbsp olive oil, 3 tsp salt and pepper",
++                     "1/2 cup 8 oz 2 lb 3 minutes 350°F"):
++            self.assertFalse(source_overlap_check(text, text), text)
++        stock = "Season with salt and pepper. Let cool. Serve warm. Store leftovers."
++        self.assertIn("8 words", source_overlap_check(stock + " Stop. " + ONIONS, stock + " Now " + ONIONS))
++
++    def test_12623_warning_only(self):
++        validate = offline_functions().validate_and_fix_rewrite
++        ns = validate.__globals__
++        for name in ("normalize_servings", "strip_recipe_refs", "merge_broken_lines",
++                     "strip_nutrition_block", "build_sent_ingredients"):
++            ns[name] = lambda x: x
++        for name in ("normalize_vague_units", "neutralize_brands", "fix_metric_leftovers",
++                     "fix_decimal_measures", "fix_poultry_word", "fix_safety_temps"):
++            ns[name] = lambda *args: (args[-1], [])
++        for name in ("fidelity_check", "prep_check", "recipe_ref_check", "form_check",
++                     "style_check", "vague_units_check"):
++            ns[name] = lambda *args: []
++        ns["choose_target_servings"] = lambda servings, *a, **kw: servings
++        src = dict(ingredients_list="oil", cooking_instructions=PORK, dish_name="Vegetables", serves=2)
++        item = SimpleNamespace(**src, servings=2)
++        before = vars(item).copy()
++        warnings = validate(item, src)
++        self.assertEqual(vars(item), before)
++        self.assertIn(source_overlap_check(PORK, PORK), warnings)
++        for mode in ("API", "CACHE"):
++            log = f"[{mode}] ID 12623 | Порции: 2 -> 2\n"
++            parsed = parse_run_log(log + f"t | WARNING | ID 12623 ({mode}): {warnings[0]}\n")
++            self.assertEqual(parsed["processed_ids"], [12623])
++            self.assertFalse(parsed["skipped"])
++            for code in (0, 2):
++                self.assertEqual(format_console_summary(parsed, ROOT, code),
++                                 format_console_summary(parse_run_log(log), ROOT, code))
++
++    def test_scan(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / "pairs.csv"
++            for sep in ",;":
++                with path.open("w", encoding="utf-8-sig", newline="") as stream:
++                    writer = csv.writer(stream, delimiter=sep)
++                    writer.writerow(["id", "source_instructions", "rewrite_instructions"])
++                    writer.writerows(PAIRS)
++                proc = subprocess.run([sys.executable, ROOT / "tools/scan_source_overlap.py", path],
++                                      check=True, capture_output=True, encoding="utf-8")
++                rows = list(csv.reader(proc.stdout.splitlines(), delimiter=";"))
++                self.assertEqual(rows[0], ["id", "слов", "фрагмент"])
++                self.assertEqual([r[1] for r in rows[1:]], ["17", "14", "8"])
++                for threshold, count in [(8, 3), (12, 2), (15, 1)]:
++                    self.assertIn(f"≥{threshold}: {count}/3", proc.stderr)
++
++    def test_prompt_v3_8(self):
++        def lines(version):
++            path = ROOT / f"prompts/desserts_rewrite_prompt_{version}.txt"
++            return path.read_text(encoding="utf-8-sig").splitlines()
++        new = lines("v3_8")
++        rule = next(line for line in new if "Independence from source wording" in line)
++        new.remove(rule)
++        self.assertIn("six", new.pop())
++        self.assertTrue(new[-1].startswith("FINAL CHECK"))
++        self.assertEqual(new, lines("v3_7"))
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/tools/scan_source_overlap.py b/tools/scan_source_overlap.py
+new file mode 100644
+index 0000000..ea3fb25
+--- /dev/null
++++ b/tools/scan_source_overlap.py
+@@ -0,0 +1,41 @@
++"""Scan paired instructions offline. CSV goes to stdout, distribution to stderr."""
++import argparse
++import csv
++import sys
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from checks import longest_source_overlap
++
++
++def scan(stream, output, summary):
++    dialect = csv.Sniffer().sniff(stream.readline(), delimiters=",;\t|")
++    stream.seek(0)
++    rows = csv.DictReader(stream, dialect=dialect)
++    if not {"id", "source_instructions", "rewrite_instructions"}.issubset(rows.fieldnames or []):
++        raise ValueError("Expected id,source_instructions,rewrite_instructions")
++    writer = csv.writer(output, delimiter=";", lineterminator="\n")
++    writer.writerow(["id", "слов", "фрагмент"])
++    counts = {8: 0, 12: 0, 15: 0}
++    total = 0
++    for row in rows:
++        size, fragment = longest_source_overlap(row["source_instructions"], row["rewrite_instructions"])
++        writer.writerow([row["id"], size, fragment])
++        total += 1
++        for threshold in counts:
++            counts[threshold] += size >= threshold
++    for threshold, count in counts.items():
++        print(f"≥{threshold}: {count}/{total} ({count / total if total else 0:.1%})", file=summary)
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("csv", type=Path)
++    args = parser.parse_args()
++    sys.stdout.reconfigure(encoding="utf-8", newline="")
++    sys.stderr.reconfigure(encoding="utf-8")
++    try:
++        with args.csv.open(encoding="utf-8-sig", newline="") as stream:
++            scan(stream, sys.stdout, sys.stderr)
++    except (OSError, ValueError, csv.Error) as error:
++        parser.error(str(error))
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index 5dc08e6..874d3d3 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -16,6 +16,7 @@
+     "tests\test_r37_ids_out_wave_name.py",
+     "tests\test_r39_safety_brand_checks.py",
+     "tests\test_r40_prompt_v3_7.py",
++    "tests\test_r46_source_overlap.py",
+     "tests\test_adapt_safety.py",
+     "tests\test_brand_cleanup.py",
+     "tests\test_name_normalize.py",
