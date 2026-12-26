@@ -1,0 +1,7 @@
+Use cooking_instructions as context only. Rewrite only the sentences in each target.
+Change the opening and syntax, use different verbs where safe, or join or split
+sentences within a target. Reorder details only within the same step if safe.
+Preserve meaning, ingredients, quantities, numbers, units, temperatures, times,
+doneness, action order and all meat and poultry safety instructions. Add nothing.
+Return JSON with only "cooking_instructions": a single string with one replacement
+per target in order, separated by \n. No labels, numbering or surrounding context.
