@@ -1,0 +1,74 @@
+﻿r47 targeted offline
+tests\test_r46_source_overlap.py
+test_10499_normalization (__main__.SourceOverlapTests.test_10499_normalization) ... ok
+test_12623_structure (__main__.SourceOverlapTests.test_12623_structure) ... ok
+test_12623_warning_only (__main__.SourceOverlapTests.test_12623_warning_only) ... ok
+test_exemptions (__main__.SourceOverlapTests.test_exemptions) ... ok
+test_prompt_v3_8 (__main__.SourceOverlapTests.test_prompt_v3_8) ... ok
+test_scan (__main__.SourceOverlapTests.test_scan) ... ok
+----------------------------------------------------------------------
+Ran 6 tests in 0.630s
+OK
+tests\test_r47_overlap_repair.py
+2026-12-26 21:10:26,944 | WARNING | ID 9374 overlap_repair: ValueError
+............
+----------------------------------------------------------------------
+Ran 12 tests in 0.146s
+OK
+tests\test_r44_pricing_v2.py
+...unknown: цена неизвестна
+unknown: цена неизвестна
+unknown: цена неизвестна
+unknown: цена неизвестна
+default: цена неизвестна
+default: цена неизвестна
+default: цена неизвестна
+default: цена неизвестна
+.
+----------------------------------------------------------------------
+Ran 4 tests in 0.369s
+OK
+tests\test_r45_ledger_dedupe.py
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.213s
+OK
+tests\test_deepseek_pilot.py
+OK   wave_helper default provider is gemini
+OK   wave_helper default has no PILOT_MODE
+OK   wave_helper deepseek + pilot sets env
+OK   wave_helper rejects unknown provider
+OK   wave_signature differs by provider
+OK   wave_signature differs by pilot
+OK   DeepSeek request uses /chat/completions, non-thinking, json_object, temperature=0
+OK   DeepSeek strips code fence and parses usage
+OK   DeepSeek error message does not leak API key
+OK   is_peak_utc Mon 02:00 UTC is peak
+OK   is_peak_utc Mon 04:00 UTC is off_peak
+OK   is_peak_utc Sat 02:00 UTC is off_peak
+OK   cache files separated by provider and model
+OK   usage.jsonl event has provider=deepseek, model=deepseek-flash, pricing_period=off_peak, consumer=rewrite, stage=rewrite/adapt
+OK   secret key not in usage.jsonl or api_usage.csv
+OK   DeepSeek usage does not reduce Gemini remaining quota
+OK   check_wave_quota skips quota check for deepseek
+2026-12-26 21:10:30,385 | INFO | ADAPT_STATUS=draft
+2026-12-26 21:10:30,387 | INFO | Запуск | Режим: ADAPT | Провайдер: deepseek (deepseek-flash) | ID: 0 | DRY_RUN: False | PILOT: True | Thinking: OFF | Hash: ebecc90d | Checks: c14 | Strict: True
+2026-12-26 21:10:30,388 | INFO | --- Батч 1/1 | ID: [5692] ---
+2026-12-26 21:10:30,390 | INFO | [API] Запрашиваем у deepseek (deepseek-flash) ID: [5692]
+2026-12-26 21:10:30,426 | INFO | Tokens: 1200 | Стоимость API: $0.000211
+2026-12-26 21:10:30,430 | INFO | Прогресс: 1/1 рецептов | батч 1/1 | потрачено $0.00 | пропущено 0
+2026-12-26 21:10:30,430 | INFO | === ЗАВЕРШЕНО ===
+2026-12-26 21:10:30,430 | INFO | overlap_repair: вызовов 0, исправлено 0, остаток 0
+2026-12-26 21:10:30,430 | INFO | Аккаунт: main | key_fp: fcd15d25
+2026-12-26 21:10:30,430 | INFO | === РАСХОДЫ НА API (СЕАНС) ===
+2026-12-26 21:10:30,430 | INFO | Всего платных запросов: 1
+2026-12-26 21:10:30,430 | INFO | ИТОГО потрачено (оценка): $0.0002 USD
+2026-12-26 21:10:30,431 | INFO | Токены: вход 1000, выход 200 (из них мысли 0); отклонено строгой проверкой (оплачено, не сохранено): 0
+2026-12-26 21:10:30,431 | INFO | Для сверки с биллингом используйте api_usage.csv (по строке на каждый запрос).
+2026-12-26 21:10:30,433 | INFO | Пилот сохранён: C:\Users\Garry\AppData\Local\Temp\tmp23c071tz\pilot_run\deepseek и C:\Users\Garry\AppData\Local\Temp\tmp23c071tz\pilot_run\compare.csv (1 записей)
+OK   Pilot mode exits 0 without DB writes or commit
+OK   Pilot writes <provider>/<id>.json and compare.csv
+OK   pilot_compare generates review10.md with both providers and cost per accepted
+
+ALL CHECKS PASSED
+py_compile exit 0

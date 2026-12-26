@@ -2920,14 +2920,18 @@ def repair_blocks(text, spans):
 def repair_invariants(text, ingredients):
     from checks import _WORD, _MEASURE, _FOOD_WORDS
     words = [w.casefold() for w in _WORD.findall(text)]
-    foods = _FOOD_WORDS | set(_WORD.findall(ingredients.casefold()))
-    measures = [w for w in words if w[0].isnumeric() or _MEASURE.fullmatch(w)
-                or w in {"half", "quarter", "twice", "once", "one", "two", "three", "four"}]
+    foods = _FOOD_WORDS | (set(_WORD.findall(ingredients.casefold())) - {"and", "or", "of", "to", "for"})
+    quantities = set("half quarter third twice once one two three four five six seven eight nine ten "
+                     "eleven twelve dozen pinch pinches dash dashes cm mm quart quarts pieces slices "
+                     "parts portions batches sides side per each".split())
+    measures = [w for w in words if w[0].isnumeric() or _MEASURE.fullmatch(w) or w in quantities]
     # Keep the sequence of heat treatment, raw handling and serving actions.
-    stages = re.findall(r"\b(?:marinat|sear|brow[n]|bak|roast|grill|broil|fry|boil|simmer|"
+    stages = re.findall(r"\b(marinat|sear|brown|bak|roast|grill|broil|fry|boil|simmer|"
                         r"rest|serv|slic|chill|refrigerat|thaw|stuff|carv|preheat|cook|raw|"
-                        r"discard|wash|rinse|drain|flip|turn|cover|uncover|cut|chop|steam)\w*", text.lower())
-    return (measures, re.findall(r"°|%|[<>]|[−-](?=\d)", text),
+                        r"discard|wash|rinse|drain|flip|turn|cover|uncover|cut|chop|steam|"
+                        r"before\b|after\b|until\b|never\b|not\b|without\b|below\b|above\b|"
+                        r"at least\b|at most\b|internal\b|high\b|medium\b|low\b)\w*", text.lower())
+    return (measures, re.findall(r"°|%|[<>]|[−–-](?=\d)|℉|℃", text),
             Counter(w for w in words if w in foods), stages)
 
 
@@ -2973,7 +2977,7 @@ def repair_overlap(item, row, stats, request):
     except SpendingCapExhaustedError:
         raise
     except Exception as exc:
-        LOGGER.warning("ID %s overlap_repair: %s", item.rewrite_row_id, exc)
+        LOGGER.warning("ID %s overlap_repair: %s", item.rewrite_row_id, type(exc).__name__)
     stats["remaining" if best else "fixed"] += 1
     return f"SOURCE_OVERLAP: остаток {best} слов" if best else ""
 
@@ -2984,10 +2988,16 @@ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot
                       LLM_PROVIDER, ACTIVE_MODEL])
     cache = CACHE_DIR / f"repair_{rid}_{hashlib.sha256(key.encode()).hexdigest()}.json"
     if cache.is_file():
-        return InstructionRepair.model_validate_json(cache.read_bytes()).cooking_instructions
+        try:
+            return InstructionRepair.model_validate_json(cache.read_bytes()).cooking_instructions
+        except (OSError, ValidationError):
+            LOGGER.warning("ID %s: повреждён кэш overlap_repair", rid)
     tracker = SESSION_TRACKER
-    if MAX_RUN_COST_USD > 0 and check_cost_limit(tracker.cost_with_reserves_usd(), MAX_RUN_COST_USD):
-        return None
+    if MAX_RUN_COST_USD > 0:
+        # The reserve ledger rounds to six decimals. Keep the full billed amount at the limit.
+        used = max(tracker.total_cost_usd, tracker.cost_with_reserves_usd())
+        if check_cost_limit(used, MAX_RUN_COST_USD):
+            return None
     if not get_model_pricing(ACTIVE_MODEL, logger=LOGGER)["pricing_known"]:
         return None
     system = (BASE_DIR / "prompts" / f"overlap_repair_prompt_{REPAIR_PROMPT_VERSION}.txt").read_text(
@@ -2996,7 +3006,7 @@ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot
     def generate(prompt):
         stats["calls"] += 1
         if LLM_PROVIDER == "deepseek":
-            return ds_client.generate(system, prompt, model=ACTIVE_MODEL)
+            return ds_client.generate(system, prompt, model=ACTIVE_MODEL, batch_schema=False)
         return client.models.generate_content(model=ACTIVE_MODEL, contents=prompt,
             config=types.GenerateContentConfig(system_instruction=system,
                 response_mime_type="application/json", response_schema=InstructionRepair,
@@ -3012,7 +3022,7 @@ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot
     if LLM_PROVIDER == "deepseek":
         usage = response.deepseek_usage
         cost = tracker.add_deepseek_usage(usage, ACTIVE_MODEL, **context)
-        cached = usage.prompt_cache_hit_tokens
+        cached = getattr(usage, "prompt_cache_hit_tokens", 0)
     else:
         usage = response.usage_metadata
         cost = tracker.add_usage(usage, ACTIVE_MODEL, **context)
@@ -3023,8 +3033,18 @@ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot
                          total_tokens=extra_in + extra_out, cost_usd=cost).items():
             pilot_usage[k] = pilot_usage.get(k, 0) + v
     answer = InstructionRepair.model_validate_json(response.text)
-    cache.write_text(answer.model_dump_json(), encoding="utf-8")
+    try:
+        cache.write_text(answer.model_dump_json(), encoding="utf-8")
+    except OSError:
+        LOGGER.warning("ID %s: не удалось записать кэш overlap_repair", rid)
     return answer.cooking_instructions
+
+
+def log_initial_warning(rid, origin, warning):
+    pending = (APP_MODE == "adapt" and OVERLAP_REPAIR and warning.startswith("SOURCE_OVERLAP:")
+               and OVERLAP_REPAIR_MIN_WORDS <= 8)
+    log = LOGGER.info if pending else LOGGER.warning
+    log(f"ID {rid} ({origin}): {warning}")
 
 
 def build_batch_prompt(rows: Sequence[dict[str, Any]]) -> str:
@@ -3647,7 +3667,7 @@ def main() -> int:
                         warns = validate_and_fix_rewrite(item, rows_by_id[rid])
                         warnings_by_id[rid] = " | ".join(warns)
                         for w in warns:
-                            LOGGER.warning(f"ID {rid} (CACHE): {w}")
+                            log_initial_warning(rid, "CACHE", w)
                         result_by_id[rid] = item
                 else:
                     for rid, item in cache_hits.items():
@@ -3886,7 +3906,7 @@ def main() -> int:
                                     )
                                     warnings_by_id[item.rewrite_row_id] = " | ".join(warns)
                                     for w in warns:
-                                        LOGGER.warning(f"ID {item.rewrite_row_id} (API): {w}")
+                                        log_initial_warning(item.rewrite_row_id, "API", w)
 
                                     if STRICT_REWRITE_CHECKS:
                                         hard = [m for m in prep_check(item.ingredients_list, item.cooking_instructions)

@@ -158,9 +158,10 @@ class DeepSeekClient:
         user_prompt: str,
         *,
         model: str | None = None,
+        batch_schema: bool = True,
     ) -> dict[str, Any]:
         sys_text = (system_prompt or "").rstrip()
-        if "rewrite_row_id" not in sys_text:
+        if batch_schema and "rewrite_row_id" not in sys_text:
             sys_text += _JSON_SCHEMA_SUFFIX
         return {
             "model": model or self.model,
@@ -181,8 +182,9 @@ class DeepSeekClient:
         user_prompt: str,
         *,
         model: str | None = None,
+        batch_schema: bool = True,
     ) -> DeepSeekResponse:
-        body = self.build_request_body(system_prompt, user_prompt, model=model)
+        body = self.build_request_body(system_prompt, user_prompt, model=model, batch_schema=batch_schema)
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
