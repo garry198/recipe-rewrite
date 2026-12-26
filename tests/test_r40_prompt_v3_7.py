@@ -31,7 +31,7 @@ class RewritePromptTests(unittest.TestCase):
                 self.assertIn(term, rule)
 
     def test_default_prompt(self):
-        expected = NEW.relative_to(ROOT).as_posix()
+        expected = "prompts/desserts_rewrite_prompt_v3_8.txt"
         source = (ROOT / "rewr-transl.py").read_text(encoding="utf-8-sig")
         defaults = re.findall(
             r"""os\.getenv\(\s*["']PROMPT_FILE["']\s*,\s*["']([^"']+)["']""", source
