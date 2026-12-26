@@ -146,6 +146,9 @@ API_RETRY_BACKOFF = [
 ]
 API_SPLIT_ON_FAIL = os.getenv("API_SPLIT_ON_FAIL", "1").lower() in {"1", "true", "yes", "on"}
 MAX_RUN_COST_USD = float(os.getenv("MAX_RUN_COST_USD", "0"))
+OVERLAP_REPAIR = os.getenv("OVERLAP_REPAIR", "1").strip() == "1"
+OVERLAP_REPAIR_MIN_WORDS = max(1, int(os.getenv("OVERLAP_REPAIR_MIN_WORDS", "8")))
+REPAIR_PROMPT_VERSION = "v1"
 DRY_RUN = os.getenv("DRY_RUN", "true").lower() in {"1", "true", "yes", "on"}
 
 REWRITE_IDS_RAW = os.getenv("REWRITE_IDS", "").strip()
@@ -2894,6 +2897,80 @@ def validate_and_fix_rewrite(item: RewrittenRecipe, src_row: dict[str, Any]) -> 
     if overlap:
         warns.append(overlap)
     return warns
+
+
+def repair_blocks(text, spans):
+    from checks import instruction_sentences
+    sentences = instruction_sentences(text)
+    targets = sorted({i for span in spans for i in span["sentences"]})
+    blocks = []
+    for i in targets:
+        a, b = sentences[i]
+        if blocks and not text[blocks[-1][1]:a].strip() and "\n" not in text[blocks[-1][1]:a]:
+            blocks[-1] = (blocks[-1][0], b)
+        else:
+            blocks.append((a, b))
+    return blocks
+
+
+def repair_invariants(text, ingredients):
+    from checks import _WORD, _MEASURE, _FOOD_WORDS
+    words = [w.casefold() for w in _WORD.findall(text)]
+    foods = _FOOD_WORDS | set(_WORD.findall(ingredients.casefold()))
+    measures = [w for w in words if w[0].isnumeric() or _MEASURE.fullmatch(w)
+                or w in {"half", "quarter", "twice", "once", "one", "two", "three", "four"}]
+    # Keep the sequence of heat treatment, raw handling and serving actions.
+    stages = re.findall(r"\b(?:marinat|sear|brow[n]|bak|roast|grill|broil|fry|boil|simmer|"
+                        r"rest|serv|slic|chill|refrigerat|thaw|stuff|carv|preheat|cook|raw|"
+                        r"discard|wash|rinse|drain|flip|turn|cover|uncover|cut|chop|steam)\w*", text.lower())
+    return (measures, re.findall(r"°|%|[<>]|[−-](?=\d)", text),
+            Counter(w for w in words if w in foods), stages)
+
+
+def splice_repair(text, blocks, result, ingredients):
+    # One replacement per contiguous target, in order. Never copy model text outside targets.
+    parts = result.split("\n")
+    if len(parts) != len(blocks):
+        return text
+    for (a, b), part in reversed(list(zip(blocks, parts))):
+        part = part.strip()
+        if not part or repair_invariants(text[a:b], ingredients) != repair_invariants(part, ingredients):
+            return text
+        text = text[:a] + part + text[b:]
+    return text
+
+
+def repair_overlap(item, row, stats, request):
+    from checks import find_overlap_spans
+    if not OVERLAP_REPAIR or APP_MODE != "adapt" or LLM_PROVIDER not in ("deepseek", "gemini"):
+        return None
+    source = row.get("cooking_instructions") or ""
+    original = item.cooking_instructions
+    spans = find_overlap_spans(source, original, OVERLAP_REPAIR_MIN_WORDS)
+    if not spans:
+        return None
+    best = max(s["words"] for s in spans)
+    blocks = repair_blocks(original, spans)
+    try:
+        answer = request(original, [original[a:b] for a, b in blocks])
+        if answer:
+            changed = splice_repair(original, blocks, answer, item.ingredients_list)
+            if changed != original:
+                candidate = item.model_copy(deep=True)
+                candidate.cooking_instructions = changed
+                warnings = validate_and_fix_rewrite(candidate, row)
+                remaining = find_overlap_spans(source, changed, OVERLAP_REPAIR_MIN_WORDS)
+                size = max((s["words"] for s in remaining), default=0)
+                if (size < best and candidate.cooking_instructions == changed
+                        and all(w.startswith("SOURCE_OVERLAP:") for w in warnings)):
+                    item.cooking_instructions = changed
+                    best = size
+    except SpendingCapExhaustedError:
+        raise
+    except Exception as exc:
+        LOGGER.warning("ID %s overlap_repair: %s", item.rewrite_row_id, exc)
+    stats["remaining" if best else "fixed"] += 1
+    return f"SOURCE_OVERLAP: остаток {best} слов" if best else ""
 
 
 def build_batch_prompt(rows: Sequence[dict[str, Any]]) -> str:
