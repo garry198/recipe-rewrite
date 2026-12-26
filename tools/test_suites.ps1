@@ -16,6 +16,7 @@
     "tests\test_r37_ids_out_wave_name.py",
     "tests\test_r39_safety_brand_checks.py",
     "tests\test_r40_prompt_v3_7.py",
+    "tests\test_r46_source_overlap.py",
     "tests\test_adapt_safety.py",
     "tests\test_brand_cleanup.py",
     "tests\test_name_normalize.py",
