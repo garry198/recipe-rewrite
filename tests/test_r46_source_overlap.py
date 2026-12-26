@@ -27,11 +27,11 @@ PAIRS = [
 
 class SourceOverlapTests(unittest.TestCase):
     def test_10499_normalization(self):
-        self.assertEqual(CHECKS_VERSION, "c14")
+        self.assertEqual(CHECKS_VERSION, "c15")
         label = source_overlap_check(STEAK.upper(), PAIRS[0][2])
-        self.assertTrue(label.startswith("SOURCE_OVERLAP: 17 words: "))
+        self.assertTrue(label.startswith("SOURCE_OVERLAP: 17 words (без стандартных фраз 15): "))
         long = source_overlap_check(STEAK * 4, STEAK * 4)
-        self.assertLessEqual(len(long.split(" words: ")[1]), 120)
+        self.assertLessEqual(len(long.split("): ")[1]), 120)
 
     def test_12623_structure(self):
         self.assertFalse(source_overlap_check(PORK, "Toss the vegetables with half the seasoning mixture."))
@@ -88,7 +88,7 @@ class SourceOverlapTests(unittest.TestCase):
                                       check=True, capture_output=True, encoding="utf-8")
                 rows = list(csv.reader(proc.stdout.splitlines(), delimiter=";"))
                 self.assertEqual(rows[0], ["id", "слов", "фрагмент"])
-                self.assertEqual([r[1] for r in rows[1:]], ["17", "14", "8"])
+                self.assertEqual([r[1] for r in rows[1:]], ["15", "14", "8"])
                 for threshold, count in [(8, 3), (12, 2), (15, 1)]:
                     self.assertIn(f"≥{threshold}: {count}/3", proc.stderr)
 

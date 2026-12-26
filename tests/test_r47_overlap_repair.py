@@ -56,7 +56,7 @@ class RepairTests(unittest.TestCase):
         self.item.cooking_instructions = RICE
         self.repair()
         self.ask.assert_not_called()
-        with patch.object(rw, "OVERLAP_REPAIR_MIN_WORDS", 6):
+        with patch.object(rw, "OVERLAP_REPAIR_MIN_WORDS", 5):
             self.repair()
         self.ask.assert_called_once()
 

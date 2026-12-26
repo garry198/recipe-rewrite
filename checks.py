@@ -7,7 +7,7 @@ import yaml
 
 # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
 # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
-CHECKS_VERSION = "c14"
+CHECKS_VERSION = "c15"
 
 
 # ---------- 1. Проверка количеств в ингредиентах (рерайт) ----------
@@ -18,6 +18,9 @@ STOCK_PHRASES = (
     "preheat the oven to", "preheat the oven", "season with salt and pepper",
     "bring to a boil", "let cool", "serve warm", "store leftovers",
     "in an airtight container", "in the refrigerator", "for up to",
+    "reaches an internal temperature of", "reaches an internal temperature",
+    "internal temperature of", "until cooked through",
+    "rest for <number> minutes before slicing", "rest for <number> minutes before serving",
 )
 _STOCK_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, STOCK_PHRASES)) + r")\b")
 _FOOD_WORDS = set("""
@@ -58,6 +61,8 @@ def find_overlap_spans(source_instructions, rewrite_instructions, min_words=8):
     for i, (word, _, _) in enumerate(_overlap_tokens(source_instructions)):
         positions.setdefault(word, set()).add(i)
     tokens = list(_overlap_tokens(rewrite_instructions))
+    labels = ["minutes" if rewrite_instructions[a:b].casefold() in {"minute", "minutes"}
+              else word for word, a, b in tokens]
     previous = {}
     spans = {}
     for j, (word, _, end) in enumerate(tokens):
@@ -67,28 +72,36 @@ def find_overlap_spans(source_instructions, rewrite_instructions, min_words=8):
             if size < min_words or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
                 continue
             start = j + 1 - size
-            words = " ".join(t[0] for t in tokens[start:j + 1])
-            rest = set(_STOCK_RE.sub(" ", words).split())
-            if rest - _FOOD_WORDS - {"<number>", "<unit>", "and", "of", "for", "to"}:
+            words = " ".join(labels[start:j + 1])
+            rest = [w for w in _STOCK_RE.sub(" ", words).split()
+                    if w not in {"<number>", "<unit>", "minutes"}]
+            if len(rest) >= min_words and set(rest) - _FOOD_WORDS - {"and", "of", "for", "to"}:
                 begin = tokens[start][1]
-                spans[begin, end] = dict(start=begin, end=end, words=size,
+                spans[begin, end] = dict(start=begin, end=end, words=len(rest), raw_words=size,
                     sentences=[k for k, (a, b) in enumerate(sentences) if a < end and begin < b])
         previous = current
     return list(spans.values())
 
 
-def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
+def _best_overlap(source_instructions, rewrite_instructions):
     spans = find_overlap_spans(source_instructions, rewrite_instructions, 1)
     if not spans:
-        return 0, ""
+        return 0, 0, ""
     best = max(spans, key=lambda s: s["words"])
     fragment = rewrite_instructions[best["start"]:best["end"]]
-    return best["words"], " ".join(fragment.split())[:120]
+    return best["words"], best["raw_words"], " ".join(fragment.split())[:120]
+
+
+def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
+    size, _, fragment = _best_overlap(source_instructions, rewrite_instructions)
+    return size, fragment
 
 
 def source_overlap_check(source_instructions: str, rewrite_instructions: str, min_words: int = 8) -> str:
-    size, fragment = longest_source_overlap(source_instructions, rewrite_instructions)
-    return f"SOURCE_OVERLAP: {size} words: {fragment}" if size and size >= min_words else ""
+    size, raw, fragment = _best_overlap(source_instructions, rewrite_instructions)
+    if not size or size < min_words:
+        return ""
+    return f"SOURCE_OVERLAP: {raw} words (без стандартных фраз {size}): {fragment}"
 
 _LEAD = re.compile(
     rf"^\s*(?P<n>{_QN})(?:\s*(?:-|to)\s*(?P<n2>{_QN}))?(?![\d%/])\s*(?P<u>{_QU})?(?:\b|(?<=\.))",
