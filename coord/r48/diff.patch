@@ -1,0 +1,506 @@
+diff --git a/checks.py b/checks.py
+index 91ee708..4079075 100644
+--- a/checks.py
++++ b/checks.py
+@@ -7,7 +7,7 @@ import yaml
+ 
+ # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
+ # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
+-CHECKS_VERSION = "c14"
++CHECKS_VERSION = "c15"
+ 
+ 
+ # ---------- 1. Проверка количеств в ингредиентах (рерайт) ----------
+@@ -18,6 +18,9 @@ STOCK_PHRASES = (
+     "preheat the oven to", "preheat the oven", "season with salt and pepper",
+     "bring to a boil", "let cool", "serve warm", "store leftovers",
+     "in an airtight container", "in the refrigerator", "for up to",
++    "reaches an internal temperature of", "reaches an internal temperature",
++    "internal temperature of", "until cooked through",
++    "rest for <number> minutes before slicing", "rest for <number> minutes before serving",
+ )
+ _STOCK_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, STOCK_PHRASES)) + r")\b")
+ _FOOD_WORDS = set("""
+@@ -58,6 +61,8 @@ def find_overlap_spans(source_instructions, rewrite_instructions, min_words=8):
+     for i, (word, _, _) in enumerate(_overlap_tokens(source_instructions)):
+         positions.setdefault(word, set()).add(i)
+     tokens = list(_overlap_tokens(rewrite_instructions))
++    labels = ["minutes" if rewrite_instructions[a:b].casefold() in {"minute", "minutes"}
++              else word for word, a, b in tokens]
+     previous = {}
+     spans = {}
+     for j, (word, _, end) in enumerate(tokens):
+@@ -67,28 +72,36 @@ def find_overlap_spans(source_instructions, rewrite_instructions, min_words=8):
+             if size < min_words or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
+                 continue
+             start = j + 1 - size
+-            words = " ".join(t[0] for t in tokens[start:j + 1])
+-            rest = set(_STOCK_RE.sub(" ", words).split())
+-            if rest - _FOOD_WORDS - {"<number>", "<unit>", "and", "of", "for", "to"}:
++            words = " ".join(labels[start:j + 1])
++            rest = [w for w in _STOCK_RE.sub(" ", words).split()
++                    if w not in {"<number>", "<unit>", "minutes"}]
++            if len(rest) >= min_words and set(rest) - _FOOD_WORDS - {"and", "of", "for", "to"}:
+                 begin = tokens[start][1]
+-                spans[begin, end] = dict(start=begin, end=end, words=size,
++                spans[begin, end] = dict(start=begin, end=end, words=len(rest), raw_words=size,
+                     sentences=[k for k, (a, b) in enumerate(sentences) if a < end and begin < b])
+         previous = current
+     return list(spans.values())
+ 
+ 
+-def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
++def _best_overlap(source_instructions, rewrite_instructions):
+     spans = find_overlap_spans(source_instructions, rewrite_instructions, 1)
+     if not spans:
+-        return 0, ""
++        return 0, 0, ""
+     best = max(spans, key=lambda s: s["words"])
+     fragment = rewrite_instructions[best["start"]:best["end"]]
+-    return best["words"], " ".join(fragment.split())[:120]
++    return best["words"], best["raw_words"], " ".join(fragment.split())[:120]
++
++
++def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
++    size, _, fragment = _best_overlap(source_instructions, rewrite_instructions)
++    return size, fragment
+ 
+ 
+ def source_overlap_check(source_instructions: str, rewrite_instructions: str, min_words: int = 8) -> str:
+-    size, fragment = longest_source_overlap(source_instructions, rewrite_instructions)
+-    return f"SOURCE_OVERLAP: {size} words: {fragment}" if size and size >= min_words else ""
++    size, raw, fragment = _best_overlap(source_instructions, rewrite_instructions)
++    if not size or size < min_words:
++        return ""
++    return f"SOURCE_OVERLAP: {raw} words (без стандартных фраз {size}): {fragment}"
+ 
+ _LEAD = re.compile(
+     rf"^\s*(?P<n>{_QN})(?:\s*(?:-|to)\s*(?P<n2>{_QN}))?(?![\d%/])\s*(?P<u>{_QU})?(?:\b|(?<=\.))",
+diff --git a/docs/STATE.md b/docs/STATE.md
+index d53b2c4..e4e86f5 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -1,4 +1,4 @@
+-# Текущее состояние (baseline = rewr-transl_22, CHECKS c14, Python 3.14)
++# Текущее состояние (baseline = rewr-transl_22, CHECKS c15, Python 3.14)
+ 
+ ## Что работает
+ - Окружение: **Python 3.14** (`.venv`), зависимости закреплены в `requirements.txt`.
+@@ -14,6 +14,7 @@
+ 3. Кэш — JSON с ключом по хэшу промпта: любая правка текста промпта обнуляет кэш.
+ 
+ ## Дорожная карта (порядок)
++- r48 — SOURCE_OVERLAP от 8 слов без стандартных фраз, чисел и единиц. Причины в run.log и summary.md, JSON при OVERLAP_REPAIR_DEBUG=1. CHECKS c15 сбрасывает основной кэш, возможны повторные платные вызовы.
+ - r47 — adapt (Gemini/DeepSeek) исправляет совпадения один раз при OVERLAP_REPAIR=1 и OVERLAP_REPAIR_MIN_WORDS=8 по умолчанию. CHECKS c14 сбрасывает основной кэш, возможны повторные платные вызовы. Ответы исправления v1 кэшируются отдельно.
+ - r46 — v3_8 и CHECKS c13 меняют ключ кэша. В adapt SOURCE_OVERLAP предупреждает от 8 слов без пропуска рецепта, офлайн-проверка доступна в tools/scan_source_overlap.py.
+ - r45 — квота Gemini учитывает события без дублей и открытые резервы, лимит волны учитывает резервы текущего запуска до 24 часов. Проверены границы тарифов DeepSeek.
+diff --git a/rewr-transl.py b/rewr-transl.py
+index d8a9207..eb1681f 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -147,6 +147,7 @@ API_RETRY_BACKOFF = [
+ API_SPLIT_ON_FAIL = os.getenv("API_SPLIT_ON_FAIL", "1").lower() in {"1", "true", "yes", "on"}
+ MAX_RUN_COST_USD = float(os.getenv("MAX_RUN_COST_USD", "0"))
+ OVERLAP_REPAIR = os.getenv("OVERLAP_REPAIR", "1").strip() == "1"
++OVERLAP_REPAIR_DEBUG = os.getenv("OVERLAP_REPAIR_DEBUG", "0").strip() == "1"
+ OVERLAP_REPAIR_MIN_WORDS = max(1, int(os.getenv("OVERLAP_REPAIR_MIN_WORDS", "8")))
+ REPAIR_PROMPT_VERSION = "v1"
+ DRY_RUN = os.getenv("DRY_RUN", "true").lower() in {"1", "true", "yes", "on"}
+@@ -2917,7 +2918,7 @@ def repair_blocks(text, spans):
+     return blocks
+ 
+ 
+-def repair_invariants(text, ingredients):
++def repair_invariants(text, ingredients, *, ignore_pork_chops=False):
+     from checks import _WORD, _MEASURE, _FOOD_WORDS
+     words = [w.casefold() for w in _WORD.findall(text)]
+     foods = _FOOD_WORDS | (set(_WORD.findall(ingredients.casefold())) - {"and", "or", "of", "to", "for"})
+@@ -2926,31 +2927,124 @@ def repair_invariants(text, ingredients):
+                      "parts portions batches sides side per each".split())
+     measures = [w for w in words if w[0].isnumeric() or _MEASURE.fullmatch(w) or w in quantities]
+     # Keep the sequence of heat treatment, raw handling and serving actions.
++    action_text = text.lower()
++    if ignore_pork_chops:
++        action_text = re.sub(r"\bpork chops\b", "pork", action_text)
+     stages = re.findall(r"\b(marinat|sear|brown|bak|roast|grill|broil|fry|boil|simmer|"
+                         r"rest|serv|slic|chill|refrigerat|thaw|stuff|carv|preheat|cook|raw|"
+                         r"discard|wash|rinse|drain|flip|turn|cover|uncover|cut|chop|steam|"
+                         r"before\b|after\b|until\b|never\b|not\b|without\b|below\b|above\b|"
+-                        r"at least\b|at most\b|internal\b|high\b|medium\b|low\b)\w*", text.lower())
++                        r"at least\b|at most\b|internal\b|high\b|medium\b|low\b)\w*", action_text)
+     return (measures, re.findall(r"°|%|[<>]|[−–-](?=\d)|℉|℃", text),
+             Counter(w for w in words if w in foods), stages)
+ 
+ 
+-def splice_repair(text, blocks, result, ingredients):
++def repair_difference(old, new, ingredients, *, single_sentence=True):
++    from checks import _MEASURE, _WORD
++    measures, symbols, foods, stages = repair_invariants(old, ingredients)
++    after, marks, ingredients_after, actions = repair_invariants(new, ingredients)
++    temp = r"\d+(?:\.\d+)?\s*(?:°\s*[fc]?|℉|℃|degrees?(?:\s+(?:fahrenheit|celsius))?|[fc]\b)"
++    if re.findall(temp, old.lower()) != re.findall(temp, new.lower()):
++        return "temperature_changed"
++    if measures != after:
++        if [m for m in measures if not _MEASURE.fullmatch(m)] != [
++                m for m in after if not _MEASURE.fullmatch(m)]:
++            return "numbers_changed"
++        return "units_changed"
++    if symbols != marks:
++        return "other:symbols"
++    if stages != actions:
++        # In "pork chops", chops is a noun, not a cutting step.
++        if not (single_sentence and "pork chops" in old.lower() and "pork chops" in new.lower()
++                and Counter(_WORD.findall(old.lower())) == Counter(_WORD.findall(new.lower()))
++                and repair_invariants(old, ingredients, ignore_pork_chops=True)
++                == repair_invariants(new, ingredients, ignore_pork_chops=True)):
++            return "order_changed"
++    if foods != ingredients_after:
++        return "ingredient_missing"
++    return ""
++
++
++def checked_splice(text, blocks, result, ingredients):
++    from checks import instruction_sentences
+     # One replacement per contiguous target, in order. Never copy model text outside targets.
+     original = text
+     parts = result.splitlines()
+     if len(parts) != len(blocks):
+-        return text
++        return text, "sentence_count_mismatch"
+     for (a, b), part in reversed(list(zip(blocks, parts))):
+         part = part.strip()
+-        if not part or repair_invariants(text[a:b], ingredients) != repair_invariants(part, ingredients):
+-            return original
++        old = text[a:b]
++        before, after = instruction_sentences(old), instruction_sentences(part)
++        if not part:
++            return original, "sentence_count_mismatch"
++        # The prompt permits joining/splitting sentences within one target.
++        if len(before) != len(after):
++            reason = repair_difference(old, part, ingredients, single_sentence=False)
++            if reason:
++                return original, reason
++        else:
++            for (i, j), (k, l) in zip(before, after):
++                reason = repair_difference(old[i:j], part[k:l], ingredients)
++                if reason:
++                    return original, reason
+         text = text[:a] + part + text[b:]
+-    return text
++    return text, ""
++
++
++def splice_repair(text, blocks, result, ingredients):
++    return checked_splice(text, blocks, result, ingredients)[0]
++
++
++def evaluate_repair(item, row, blocks, answer, best):
++    from checks import longest_source_overlap
++    original = item.cooking_instructions
++    changed, reason = checked_splice(original, blocks, answer, item.ingredients_list)
++    if reason:
++        return "rejected", reason, best
++    if changed != original:
++        candidate = item.model_copy(deep=True)
++        candidate.cooking_instructions = changed
++        warnings = validate_and_fix_rewrite(candidate, row)
++        for warning in warnings:
++            if warning.startswith("SOURCE_OVERLAP:"):
++                continue
++            codes = {"в методе нет шагов подготовки": "prep_check",
++                     "температура исправлена": "temperature_changed",
++                     "единицы приведены к US": "units_changed",
++                     "fidelity": "numbers_changed"}
++            reason = next((v for k, v in codes.items() if warning.startswith(k)), "other:validation")
++            return "rejected", reason, best
++        if candidate.cooking_instructions != changed:
++            return "rejected", "other:autofix", best
++        size, _ = longest_source_overlap(row["cooking_instructions"], changed)
++        if size < best:
++            item.cooking_instructions = changed
++            return "fixed", "other:improved", size
++    return "no_gain", "no_improvement", best
++
++
++class RepairParseError(ValueError):
++    def __init__(self, response):
++        super().__init__("Invalid repair response")
++        self.response = response
++
++
++def write_repair_debug(rid, original, answer, spans, outcome, reason, before, after):
++    directory = BASE_DIR / "logs" / "overlap_repair" / (
++        SESSION_TRACKER.run_ts or datetime.now().strftime("%Y%m%d_%H%M%S"))
++    data = dict(original=original, response=answer, spans=spans, result=outcome,
++                reason=reason, before=before, after=after)
++    try:
++        directory.mkdir(parents=True, exist_ok=True)
++        (directory / f"{rid}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2),
++                                                encoding="utf-8")
++    except OSError:
++        LOGGER.warning("ID %s: не удалось записать диагностику overlap_repair", rid)
+ 
+ 
+ def repair_overlap(item, row, stats, request):
+-    from checks import find_overlap_spans
++    from checks import find_overlap_spans, source_overlap_check
+     if not OVERLAP_REPAIR or APP_MODE != "adapt" or LLM_PROVIDER not in ("deepseek", "gemini"):
+         return None
+     source = row.get("cooking_instructions") or ""
+@@ -2960,26 +3054,33 @@ def repair_overlap(item, row, stats, request):
+         return None
+     best = max(s["words"] for s in spans)
+     blocks = repair_blocks(original, spans)
++    hits = stats["cache_hits"]
++    outcome, reason, size = "rejected", "other:budget_or_price", best
++    answer = None
+     try:
+         answer = request(original, [original[a:b] for a, b in blocks])
+-        if answer:
+-            changed = splice_repair(original, blocks, answer, item.ingredients_list)
+-            if changed != original:
+-                candidate = item.model_copy(deep=True)
+-                candidate.cooking_instructions = changed
+-                warnings = validate_and_fix_rewrite(candidate, row)
+-                remaining = find_overlap_spans(source, changed, OVERLAP_REPAIR_MIN_WORDS)
+-                size = max((s["words"] for s in remaining), default=0)
+-                if (size < best and candidate.cooking_instructions == changed
+-                        and all(w.startswith("SOURCE_OVERLAP:") for w in warnings)):
+-                    item.cooking_instructions = changed
+-                    best = size
++        if answer is not None:
++            outcome, reason, size = evaluate_repair(item, row, blocks, answer, best)
+     except SpendingCapExhaustedError:
++        outcome, reason = "api_error", "other:spending_cap"
+         raise
++    except RepairParseError as exc:
++        answer = exc.response
++        outcome, reason = "rejected", "parse_error"
++    except (ValidationError, json.JSONDecodeError):
++        outcome, reason = "rejected", "parse_error"
+     except Exception as exc:
+-        LOGGER.warning("ID %s overlap_repair: %s", item.rewrite_row_id, type(exc).__name__)
+-    stats["remaining" if best else "fixed"] += 1
+-    return f"SOURCE_OVERLAP: остаток {best} слов" if best else ""
++        outcome = "api_error" if answer is None else "rejected"
++        reason = "other:" + type(exc).__name__
++    finally:
++        if stats["cache_hits"] > hits:
++            outcome = "cache_hit"
++        LOGGER.info("overlap_repair ID %s: результат=%s причина=%s было=%d стало=%d",
++                    item.rewrite_row_id, outcome, reason, best, size)
++        if OVERLAP_REPAIR_DEBUG:
++            write_repair_debug(item.rewrite_row_id, original, answer, spans, outcome, reason, best, size)
++    stats["remaining" if size >= OVERLAP_REPAIR_MIN_WORDS else "fixed"] += 1
++    return source_overlap_check(source, item.cooking_instructions, OVERLAP_REPAIR_MIN_WORDS)
+ 
+ 
+ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot_usage):
+@@ -2989,7 +3090,9 @@ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot
+     cache = CACHE_DIR / f"repair_{rid}_{hashlib.sha256(key.encode()).hexdigest()}.json"
+     if cache.is_file():
+         try:
+-            return InstructionRepair.model_validate_json(cache.read_bytes()).cooking_instructions
++            answer = InstructionRepair.model_validate_json(cache.read_bytes())
++            stats["cache_hits"] += 1
++            return answer.cooking_instructions
+         except (OSError, ValidationError):
+             LOGGER.warning("ID %s: повреждён кэш overlap_repair", rid)
+     tracker = SESSION_TRACKER
+@@ -3032,7 +3135,10 @@ def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot
+         for k, v in dict(input_tokens=extra_in, output_tokens=extra_out, cached_tokens=cached or 0,
+                          total_tokens=extra_in + extra_out, cost_usd=cost).items():
+             pilot_usage[k] = pilot_usage.get(k, 0) + v
+-    answer = InstructionRepair.model_validate_json(response.text)
++    try:
++        answer = InstructionRepair.model_validate_json(response.text)
++    except ValidationError as exc:
++        raise RepairParseError(response.text) from exc
+     try:
+         cache.write_text(answer.model_dump_json(), encoding="utf-8")
+     except OSError:
+diff --git a/tests/test_r46_source_overlap.py b/tests/test_r46_source_overlap.py
+index a8a25a0..a4ee003 100644
+--- a/tests/test_r46_source_overlap.py
++++ b/tests/test_r46_source_overlap.py
+@@ -27,11 +27,11 @@ PAIRS = [
+ 
+ class SourceOverlapTests(unittest.TestCase):
+     def test_10499_normalization(self):
+-        self.assertEqual(CHECKS_VERSION, "c14")
++        self.assertEqual(CHECKS_VERSION, "c15")
+         label = source_overlap_check(STEAK.upper(), PAIRS[0][2])
+-        self.assertTrue(label.startswith("SOURCE_OVERLAP: 17 words: "))
++        self.assertTrue(label.startswith("SOURCE_OVERLAP: 17 words (без стандартных фраз 15): "))
+         long = source_overlap_check(STEAK * 4, STEAK * 4)
+-        self.assertLessEqual(len(long.split(" words: ")[1]), 120)
++        self.assertLessEqual(len(long.split("): ")[1]), 120)
+ 
+     def test_12623_structure(self):
+         self.assertFalse(source_overlap_check(PORK, "Toss the vegetables with half the seasoning mixture."))
+@@ -88,7 +88,7 @@ class SourceOverlapTests(unittest.TestCase):
+                                       check=True, capture_output=True, encoding="utf-8")
+                 rows = list(csv.reader(proc.stdout.splitlines(), delimiter=";"))
+                 self.assertEqual(rows[0], ["id", "слов", "фрагмент"])
+-                self.assertEqual([r[1] for r in rows[1:]], ["17", "14", "8"])
++                self.assertEqual([r[1] for r in rows[1:]], ["15", "14", "8"])
+                 for threshold, count in [(8, 3), (12, 2), (15, 1)]:
+                     self.assertIn(f"≥{threshold}: {count}/3", proc.stderr)
+ 
+diff --git a/tests/test_r47_overlap_repair.py b/tests/test_r47_overlap_repair.py
+index f084431..a2927b2 100644
+--- a/tests/test_r47_overlap_repair.py
++++ b/tests/test_r47_overlap_repair.py
+@@ -45,6 +45,125 @@ class RepairTests(unittest.TestCase):
+     def repair(self):
+         return rw.repair_overlap(self.item, self.row, self.stats, self.ask)
+ 
++    def check_reason(self, reason, outcome="rejected"):
++        old = self.item.cooking_instructions
++        with self.assertLogs(rw.LOGGER, level="INFO") as log:
++            self.repair()
++        events = [r.getMessage() for r in log.records if "overlap_repair ID" in r.getMessage()]
++        self.assertEqual(len(events), 1)
++        self.assertIn(f"ID 9374: результат={outcome} причина={reason} ", events[0])
++        if outcome != "fixed":
++            self.assertEqual(self.item.cooking_instructions, old)
++        return events[0]
++
++    def measure_change(self, replacement, reason):
++        tail = " Roast the pork for 15 minutes to 145°F."
++        self.item.cooking_instructions = self.row["cooking_instructions"] = PORK + tail
++        self.ask.return_value = FIX + " Roast the pork for " + replacement + "."
++        self.check_reason(reason)
++
++    def test_9374_numbers_changed(self):
++        self.measure_change("10 minutes to 145°F", "numbers_changed")
++
++    def test_9374_units_changed(self):
++        self.measure_change("15 hours to 145°F", "units_changed")
++
++    def test_9374_temperature_changed(self):
++        self.measure_change("15 minutes to 140°F", "temperature_changed")
++
++    def test_9374_order_changed(self):
++        self.item.cooking_instructions = self.row["cooking_instructions"] = PORK + " Roast. Rest."
++        self.ask.return_value = FIX + " Rest. Roast."
++        self.check_reason("order_changed")
++
++    def test_9374_prep_check_reason(self):
++        with patch.object(rw, "prep_check", return_value=["dice"]):
++            self.check_reason("prep_check")
++
++    def test_9374_ingredient_missing(self):
++        self.ask.return_value = FIX.replace("vegetables", "contents")
++        self.check_reason("ingredient_missing")
++
++    def test_9374_sentence_count_mismatch(self):
++        self.ask.return_value = FIX + "\nExtra."
++        self.check_reason("sentence_count_mismatch")
++
++    def test_9374_no_improvement(self):
++        self.ask.return_value = PORK
++        line = self.check_reason("no_improvement", "no_gain")
++        self.assertIn("было=14 стало=14", line)
++
++    def test_9374_parse_error(self):
++        self.ask.side_effect = rw.RepairParseError("{")
++        self.check_reason("parse_error")
++
++    def test_9374_api_error(self):
++        self.ask.side_effect = TimeoutError("secret")
++        self.assertNotIn("secret", self.check_reason("other:TimeoutError", "api_error"))
++
++    def test_9374_cache_and_summary(self):
++        def cached(*args):
++            self.stats["cache_hits"] += 1
++            return PORK
++        self.ask.side_effect = cached
++        line = self.check_reason("no_improvement", "cache_hit")
++        with tempfile.TemporaryDirectory() as tmp:
++            log = Path(tmp) / "run.log"
++            log.write_text(line + "\n" + line.replace("9374", "9086"), encoding="utf-8")
++            out = write_wave_summary(Path(tmp) / "summary.md", log, {}, 0, "offline")
++            self.assertIn("no_improvement: 2", out.read_text(encoding="utf-8"))
++
++    def test_9374_debug(self):
++        with tempfile.TemporaryDirectory() as tmp, patch.object(rw, "BASE_DIR", Path(tmp)), \
++                patch.object(rw.SESSION_TRACKER, "run_ts", "20261226_212222"):
++            self.assertFalse(rw.OVERLAP_REPAIR_DEBUG)
++            self.ask.return_value = PORK
++            self.repair()
++            self.assertFalse(list(Path(tmp).iterdir()))
++            with patch.object(rw, "OVERLAP_REPAIR_DEBUG", True):
++                self.ask.return_value = FIX
++                self.check_reason("other:improved", "fixed")
++            data = json.loads((Path(tmp) / "logs/overlap_repair/20261226_212222/9374.json")
++                              .read_text(encoding="utf-8"))
++            self.assertEqual((data["original"], data["response"]), (self.old, FIX))
++            self.assertEqual(data["reason"], "other:improved")
++            self.assertEqual(data["spans"][0]["words"], data["before"])
++            self.assertTrue(0 < data["after"] < 8)
++
++    def test_9086_pork_chops_permutation(self):
++        old = "Roast the pork chops on the middle rack in the oven."
++        new = "The pork chops roast in the oven on the middle rack."
++        self.item.cooking_instructions = self.row["cooking_instructions"] = old
++        self.ask.return_value = new
++        with patch.object(rw, "validate_and_fix_rewrite", return_value=[]):
++            self.repair()
++        self.assertEqual(self.item.cooking_instructions, new)
++        self.assertEqual(rw.repair_difference("Sear then roast the pork chops.",
++                         "The pork chops roast then sear.", "pork chops"), "order_changed")
++
++    def test_9374_9086_pilot_pairs(self):
++        # Excerpts in order from 20261226_203914 and 20261226_212222.
++        pork = ("15 minutes, until the vegetables are browned and fork-tender and the pork "
++                "reaches an internal temperature of 145°F.")
++        chops = "If the chops are about 1 inch thick, preheat the oven to 400°F. "
++        pairs = [
++            ("Continue roasting for an additional " + pork, "Continue roasting for another " + pork, 11),
++            (chops + "Thin 1/2-inch chops can simply be seared.",
++             chops + "Thin chops, about 1/2 inch thick, can be cooked entirely on the stovetop.", 7),
++        ]
++        for a, b, count in pairs:
++            spans = find_overlap_spans(a, b, 1)
++            self.assertEqual(max(s["words"] for s in spans), count)
++            self.assertEqual(bool(find_overlap_spans(a, b)), count >= 8)
++
++    def test_9374_stock_phrases(self):
++        for phrase in ("internal temperature of 145°F", "reaches an internal temperature",
++                       "rest for 5 minutes before slicing", "rest for 3 minutes before serving",
++                       "until cooked through", "preheat the oven to 400°F"):
++            text = "Spread the mixture across the entire surface " + phrase
++            self.assertFalse(find_overlap_spans(text, text), phrase)
++            self.assertEqual(max(s["words"] for s in find_overlap_spans(text, text, 1)), 7)
++
+     def test_9086_all_positions(self):
+         spans = find_overlap_spans(SOURCE + " Then " + PORK, PILOT + " Next " + PORK, 8)
+         self.assertEqual([s["sentences"] for s in spans], [[0, 1], [2]])
+@@ -56,7 +175,7 @@ class RepairTests(unittest.TestCase):
+         self.item.cooking_instructions = RICE
+         self.repair()
+         self.ask.assert_not_called()
+-        with patch.object(rw, "OVERLAP_REPAIR_MIN_WORDS", 6):
++        with patch.object(rw, "OVERLAP_REPAIR_MIN_WORDS", 5):
+             self.repair()
+         self.ask.assert_called_once()
+ 
+diff --git a/tools/wave_helper.py b/tools/wave_helper.py
+index 1b5f3aa..f85f341 100644
+--- a/tools/wave_helper.py
++++ b/tools/wave_helper.py
+@@ -287,9 +287,13 @@ def write_wave_summary(
+     ]
+     if env.get("PILOT_MODE") == "1":
+         lines.append("- Пилот (`PILOT_MODE`): `1` (без записи в БД)")
++    from collections import Counter
+     repair = re.search(r"overlap_repair: вызовов \d+, исправлено \d+, остаток \d+", log_text)
+     if repair:
+         lines.append("- " + repair.group())
++    reasons = Counter(re.findall(r"overlap_repair ID \d+: результат=\w+ причина=(\S+)", log_text))
++    for reason, count in sorted(reasons.items()):
++        lines.append(f"- overlap_repair {reason}: {count}")
+     if app_mode == "translate":
+         lines.extend([
+             f"- Целевая локаль: `{env.get('TARGET_LOCALE', '')}` (`market={env.get('TARGET_MARKET', '')}`, `currency={env.get('TARGET_CURRENCY', '')}`)",
