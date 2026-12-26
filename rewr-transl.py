@@ -2918,7 +2918,7 @@ def repair_blocks(text, spans):
     return blocks
 
 
-def repair_invariants(text, ingredients):
+def repair_invariants(text, ingredients, *, ignore_pork_chops=False):
     from checks import _WORD, _MEASURE, _FOOD_WORDS
     words = [w.casefold() for w in _WORD.findall(text)]
     foods = _FOOD_WORDS | (set(_WORD.findall(ingredients.casefold())) - {"and", "or", "of", "to", "for"})
@@ -2927,17 +2927,20 @@ def repair_invariants(text, ingredients):
                      "parts portions batches sides side per each".split())
     measures = [w for w in words if w[0].isnumeric() or _MEASURE.fullmatch(w) or w in quantities]
     # Keep the sequence of heat treatment, raw handling and serving actions.
+    action_text = text.lower()
+    if ignore_pork_chops:
+        action_text = re.sub(r"\bpork chops\b", "pork", action_text)
     stages = re.findall(r"\b(marinat|sear|brown|bak|roast|grill|broil|fry|boil|simmer|"
                         r"rest|serv|slic|chill|refrigerat|thaw|stuff|carv|preheat|cook|raw|"
                         r"discard|wash|rinse|drain|flip|turn|cover|uncover|cut|chop|steam|"
                         r"before\b|after\b|until\b|never\b|not\b|without\b|below\b|above\b|"
-                        r"at least\b|at most\b|internal\b|high\b|medium\b|low\b)\w*", text.lower())
+                        r"at least\b|at most\b|internal\b|high\b|medium\b|low\b)\w*", action_text)
     return (measures, re.findall(r"°|%|[<>]|[−–-](?=\d)|℉|℃", text),
             Counter(w for w in words if w in foods), stages)
 
 
-def repair_difference(old, new, ingredients):
-    from checks import _MEASURE
+def repair_difference(old, new, ingredients, *, single_sentence=True):
+    from checks import _MEASURE, _WORD
     measures, symbols, foods, stages = repair_invariants(old, ingredients)
     after, marks, ingredients_after, actions = repair_invariants(new, ingredients)
     temp = r"\d+(?:\.\d+)?\s*(?:°\s*[fc]?|℉|℃|degrees?(?:\s+(?:fahrenheit|celsius))?|[fc]\b)"
@@ -2951,7 +2954,12 @@ def repair_difference(old, new, ingredients):
     if symbols != marks:
         return "other:symbols"
     if stages != actions:
-        return "order_changed"
+        # In "pork chops", chops is a noun, not a cutting step.
+        if not (single_sentence and "pork chops" in old.lower() and "pork chops" in new.lower()
+                and Counter(_WORD.findall(old.lower())) == Counter(_WORD.findall(new.lower()))
+                and repair_invariants(old, ingredients, ignore_pork_chops=True)
+                == repair_invariants(new, ingredients, ignore_pork_chops=True)):
+            return "order_changed"
     if foods != ingredients_after:
         return "ingredient_missing"
     return ""
@@ -2968,12 +2976,18 @@ def checked_splice(text, blocks, result, ingredients):
         part = part.strip()
         old = text[a:b]
         before, after = instruction_sentences(old), instruction_sentences(part)
-        if not part or len(before) != len(after):
+        if not part:
             return original, "sentence_count_mismatch"
-        for (i, j), (k, l) in zip(before, after):
-            reason = repair_difference(old[i:j], part[k:l], ingredients)
+        # The prompt permits joining/splitting sentences within one target.
+        if len(before) != len(after):
+            reason = repair_difference(old, part, ingredients, single_sentence=False)
             if reason:
                 return original, reason
+        else:
+            for (i, j), (k, l) in zip(before, after):
+                reason = repair_difference(old[i:j], part[k:l], ingredients)
+                if reason:
+                    return original, reason
         text = text[:a] + part + text[b:]
     return text, ""
 
