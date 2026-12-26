@@ -1,0 +1,584 @@
+diff --git a/checks.py b/checks.py
+index 88374fc..91ee708 100644
+--- a/checks.py
++++ b/checks.py
+@@ -7,7 +7,7 @@ import yaml
+ 
+ # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
+ # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
+-CHECKS_VERSION = "c13"
++CHECKS_VERSION = "c14"
+ 
+ 
+ # ---------- 1. Проверка количеств в ингредиентах (рерайт) ----------
+@@ -46,29 +46,44 @@ def _overlap_tokens(text):
+         yield word, match.start(), match.end()
+ 
+ 
+-def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
+-    """Track lengths of matching suffixes, keeping only the previous row."""
++def instruction_sentences(text):
++    """Half-open character ranges, excluding whitespace between sentences."""
++    return [m.span() for m in re.finditer(r"\S.*?(?:(?<=[.!?])(?=\s)|(?=\s*(?:\n|\Z)))", text)]
++
++
++def find_overlap_spans(source_instructions, rewrite_instructions, min_words=8):
++    """Distinct maximal matches per alignment, including cross-sentence matches."""
++    sentences = instruction_sentences(rewrite_instructions or "")
+     positions = {}
+     for i, (word, _, _) in enumerate(_overlap_tokens(source_instructions)):
+         positions.setdefault(word, set()).add(i)
+     tokens = list(_overlap_tokens(rewrite_instructions))
+     previous = {}
+-    best = 0
+-    fragment = ""
++    spans = {}
+     for j, (word, _, end) in enumerate(tokens):
+         current = {}
+         for i in positions.get(word, ()):
+             size = current[i] = previous.get(i - 1, 0) + 1
+-            if size <= best or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
++            if size < min_words or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
+                 continue
+             start = j + 1 - size
+             words = " ".join(t[0] for t in tokens[start:j + 1])
+             rest = set(_STOCK_RE.sub(" ", words).split())
+             if rest - _FOOD_WORDS - {"<number>", "<unit>", "and", "of", "for", "to"}:
+-                best = size
+-                fragment = " ".join(rewrite_instructions[tokens[start][1]:end].split())[:120]
++                begin = tokens[start][1]
++                spans[begin, end] = dict(start=begin, end=end, words=size,
++                    sentences=[k for k, (a, b) in enumerate(sentences) if a < end and begin < b])
+         previous = current
+-    return best, fragment
++    return list(spans.values())
++
++
++def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
++    spans = find_overlap_spans(source_instructions, rewrite_instructions, 1)
++    if not spans:
++        return 0, ""
++    best = max(spans, key=lambda s: s["words"])
++    fragment = rewrite_instructions[best["start"]:best["end"]]
++    return best["words"], " ".join(fragment.split())[:120]
+ 
+ 
+ def source_overlap_check(source_instructions: str, rewrite_instructions: str, min_words: int = 8) -> str:
+diff --git a/docs/STATE.md b/docs/STATE.md
+index 2ed35ca..d53b2c4 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -1,4 +1,4 @@
+-# Текущее состояние (baseline = rewr-transl_22, CHECKS c13, Python 3.14)
++# Текущее состояние (baseline = rewr-transl_22, CHECKS c14, Python 3.14)
+ 
+ ## Что работает
+ - Окружение: **Python 3.14** (`.venv`), зависимости закреплены в `requirements.txt`.
+@@ -14,6 +14,7 @@
+ 3. Кэш — JSON с ключом по хэшу промпта: любая правка текста промпта обнуляет кэш.
+ 
+ ## Дорожная карта (порядок)
++- r47 — adapt (Gemini/DeepSeek) исправляет совпадения один раз при OVERLAP_REPAIR=1 и OVERLAP_REPAIR_MIN_WORDS=8 по умолчанию. CHECKS c14 сбрасывает основной кэш, возможны повторные платные вызовы. Ответы исправления v1 кэшируются отдельно.
+ - r46 — v3_8 и CHECKS c13 меняют ключ кэша. В adapt SOURCE_OVERLAP предупреждает от 8 слов без пропуска рецепта, офлайн-проверка доступна в tools/scan_source_overlap.py.
+ - r45 — квота Gemini учитывает события без дублей и открытые резервы, лимит волны учитывает резервы текущего запуска до 24 часов. Проверены границы тарифов DeepSeek.
+ - r44 — тарифы v2 по времени события, остановка платных запросов без цены и запись usage.jsonl через общую блокировку.
+diff --git a/prompts/overlap_repair_prompt_v1.txt b/prompts/overlap_repair_prompt_v1.txt
+new file mode 100644
+index 0000000..95f05f5
+--- /dev/null
++++ b/prompts/overlap_repair_prompt_v1.txt
+@@ -0,0 +1,7 @@
++Use cooking_instructions as context only. Rewrite only the sentences in each target.
++Change the opening and syntax, use different verbs where safe, or join or split
++sentences within a target. Reorder details only within the same step if safe.
++Preserve meaning, ingredients, quantities, numbers, units, temperatures, times,
++doneness, action order and all meat and poultry safety instructions. Add nothing.
++Return JSON with only "cooking_instructions": a single string with one replacement
++per target in order, separated by \n. No labels, numbering or surrounding context.
+diff --git a/rewr-transl.py b/rewr-transl.py
+index 620bed4..d8a9207 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -146,6 +146,9 @@ API_RETRY_BACKOFF = [
+ ]
+ API_SPLIT_ON_FAIL = os.getenv("API_SPLIT_ON_FAIL", "1").lower() in {"1", "true", "yes", "on"}
+ MAX_RUN_COST_USD = float(os.getenv("MAX_RUN_COST_USD", "0"))
++OVERLAP_REPAIR = os.getenv("OVERLAP_REPAIR", "1").strip() == "1"
++OVERLAP_REPAIR_MIN_WORDS = max(1, int(os.getenv("OVERLAP_REPAIR_MIN_WORDS", "8")))
++REPAIR_PROMPT_VERSION = "v1"
+ DRY_RUN = os.getenv("DRY_RUN", "true").lower() in {"1", "true", "yes", "on"}
+ 
+ REWRITE_IDS_RAW = os.getenv("REWRITE_IDS", "").strip()
+@@ -1134,6 +1137,10 @@ class BatchRewriteResponse(BaseModel):
+     results: list[RewrittenRecipe]
+ 
+ 
++class InstructionRepair(BaseModel):
++    cooking_instructions: str = Field(min_length=1)
++
++
+ # ================= ТРЕКЕР РАСХОДОВ API =================
+ def api_key_fingerprint(api_key: str | None) -> str:
+     if not api_key:
+@@ -2896,6 +2903,150 @@ def validate_and_fix_rewrite(item: RewrittenRecipe, src_row: dict[str, Any]) ->
+     return warns
+ 
+ 
++def repair_blocks(text, spans):
++    from checks import instruction_sentences
++    sentences = instruction_sentences(text)
++    targets = sorted({i for span in spans for i in span["sentences"]})
++    blocks = []
++    for i in targets:
++        a, b = sentences[i]
++        if blocks and not text[blocks[-1][1]:a].strip() and "\n" not in text[blocks[-1][1]:a]:
++            blocks[-1] = (blocks[-1][0], b)
++        else:
++            blocks.append((a, b))
++    return blocks
++
++
++def repair_invariants(text, ingredients):
++    from checks import _WORD, _MEASURE, _FOOD_WORDS
++    words = [w.casefold() for w in _WORD.findall(text)]
++    foods = _FOOD_WORDS | (set(_WORD.findall(ingredients.casefold())) - {"and", "or", "of", "to", "for"})
++    quantities = set("half quarter third twice once one two three four five six seven eight nine ten "
++                     "eleven twelve dozen pinch pinches dash dashes cm mm quart quarts pieces slices "
++                     "parts portions batches sides side per each".split())
++    measures = [w for w in words if w[0].isnumeric() or _MEASURE.fullmatch(w) or w in quantities]
++    # Keep the sequence of heat treatment, raw handling and serving actions.
++    stages = re.findall(r"\b(marinat|sear|brown|bak|roast|grill|broil|fry|boil|simmer|"
++                        r"rest|serv|slic|chill|refrigerat|thaw|stuff|carv|preheat|cook|raw|"
++                        r"discard|wash|rinse|drain|flip|turn|cover|uncover|cut|chop|steam|"
++                        r"before\b|after\b|until\b|never\b|not\b|without\b|below\b|above\b|"
++                        r"at least\b|at most\b|internal\b|high\b|medium\b|low\b)\w*", text.lower())
++    return (measures, re.findall(r"°|%|[<>]|[−–-](?=\d)|℉|℃", text),
++            Counter(w for w in words if w in foods), stages)
++
++
++def splice_repair(text, blocks, result, ingredients):
++    # One replacement per contiguous target, in order. Never copy model text outside targets.
++    original = text
++    parts = result.splitlines()
++    if len(parts) != len(blocks):
++        return text
++    for (a, b), part in reversed(list(zip(blocks, parts))):
++        part = part.strip()
++        if not part or repair_invariants(text[a:b], ingredients) != repair_invariants(part, ingredients):
++            return original
++        text = text[:a] + part + text[b:]
++    return text
++
++
++def repair_overlap(item, row, stats, request):
++    from checks import find_overlap_spans
++    if not OVERLAP_REPAIR or APP_MODE != "adapt" or LLM_PROVIDER not in ("deepseek", "gemini"):
++        return None
++    source = row.get("cooking_instructions") or ""
++    original = item.cooking_instructions
++    spans = find_overlap_spans(source, original, OVERLAP_REPAIR_MIN_WORDS)
++    if not spans:
++        return None
++    best = max(s["words"] for s in spans)
++    blocks = repair_blocks(original, spans)
++    try:
++        answer = request(original, [original[a:b] for a, b in blocks])
++        if answer:
++            changed = splice_repair(original, blocks, answer, item.ingredients_list)
++            if changed != original:
++                candidate = item.model_copy(deep=True)
++                candidate.cooking_instructions = changed
++                warnings = validate_and_fix_rewrite(candidate, row)
++                remaining = find_overlap_spans(source, changed, OVERLAP_REPAIR_MIN_WORDS)
++                size = max((s["words"] for s in remaining), default=0)
++                if (size < best and candidate.cooking_instructions == changed
++                        and all(w.startswith("SOURCE_OVERLAP:") for w in warnings)):
++                    item.cooking_instructions = changed
++                    best = size
++    except SpendingCapExhaustedError:
++        raise
++    except Exception as exc:
++        LOGGER.warning("ID %s overlap_repair: %s", item.rewrite_row_id, type(exc).__name__)
++    stats["remaining" if best else "fixed"] += 1
++    return f"SOURCE_OVERLAP: остаток {best} слов" if best else ""
++
++
++def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot_usage):
++    payload = json.dumps(dict(cooking_instructions=text, targets=targets), ensure_ascii=False)
++    key = json.dumps([rid, payload, OVERLAP_REPAIR_MIN_WORDS, REPAIR_PROMPT_VERSION,
++                      LLM_PROVIDER, ACTIVE_MODEL])
++    cache = CACHE_DIR / f"repair_{rid}_{hashlib.sha256(key.encode()).hexdigest()}.json"
++    if cache.is_file():
++        try:
++            return InstructionRepair.model_validate_json(cache.read_bytes()).cooking_instructions
++        except (OSError, ValidationError):
++            LOGGER.warning("ID %s: повреждён кэш overlap_repair", rid)
++    tracker = SESSION_TRACKER
++    if MAX_RUN_COST_USD > 0:
++        # The reserve ledger rounds to six decimals. Keep the full billed amount at the limit.
++        used = max(tracker.total_cost_usd, tracker.cost_with_reserves_usd())
++        if check_cost_limit(used, MAX_RUN_COST_USD):
++            return None
++    if not get_model_pricing(ACTIVE_MODEL, logger=LOGGER)["pricing_known"]:
++        return None
++    system = (BASE_DIR / "prompts" / f"overlap_repair_prompt_{REPAIR_PROMPT_VERSION}.txt").read_text(
++        encoding="utf-8-sig")
++
++    def generate(prompt):
++        stats["calls"] += 1
++        if LLM_PROVIDER == "deepseek":
++            return ds_client.generate(system, prompt, model=ACTIVE_MODEL, batch_schema=False)
++        return client.models.generate_content(model=ACTIVE_MODEL, contents=prompt,
++            config=types.GenerateContentConfig(system_instruction=system,
++                response_mime_type="application/json", response_schema=InstructionRepair,
++                thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL)))
++
++    start = time.monotonic()
++    [(ids, response)] = call_api_with_retries(generate, [{"recipe_id": rid}], lambda _: payload,
++        retries=0, backoff=(), split_on_fail=False, tracker=tracker, batch_no=batch_no,
++        model_name=ACTIVE_MODEL)
++    context = dict(recipe_ids=ids, batch_no=batch_no, elapsed_seconds=time.monotonic() - start,
++                   attempt_id=tracker.pop_response_attempt(response))
++    before = tracker.input_tokens, tracker.output_tokens
++    if LLM_PROVIDER == "deepseek":
++        usage = response.deepseek_usage
++        cost = tracker.add_deepseek_usage(usage, ACTIVE_MODEL, **context)
++        cached = getattr(usage, "prompt_cache_hit_tokens", 0)
++    else:
++        usage = response.usage_metadata
++        cost = tracker.add_usage(usage, ACTIVE_MODEL, **context)
++        cached = getattr(usage, "cached_content_token_count", 0)
++    if PILOT_MODE:
++        extra_in, extra_out = tracker.input_tokens - before[0], tracker.output_tokens - before[1]
++        for k, v in dict(input_tokens=extra_in, output_tokens=extra_out, cached_tokens=cached or 0,
++                         total_tokens=extra_in + extra_out, cost_usd=cost).items():
++            pilot_usage[k] = pilot_usage.get(k, 0) + v
++    answer = InstructionRepair.model_validate_json(response.text)
++    try:
++        cache.write_text(answer.model_dump_json(), encoding="utf-8")
++    except OSError:
++        LOGGER.warning("ID %s: не удалось записать кэш overlap_repair", rid)
++    return answer.cooking_instructions
++
++
++def log_initial_warning(rid, origin, warning):
++    pending = (APP_MODE == "adapt" and OVERLAP_REPAIR and warning.startswith("SOURCE_OVERLAP:")
++               and OVERLAP_REPAIR_MIN_WORDS <= 8)
++    log = LOGGER.info if pending else LOGGER.warning
++    log(f"ID {rid} ({origin}): {warning}")
++
++
+ def build_batch_prompt(rows: Sequence[dict[str, Any]]) -> str:
+     prompt_lines = []
+     if APP_MODE == "translate":
+@@ -3386,6 +3537,8 @@ def main() -> int:
+             pass
+         return 2
+ 
++    repair_stats = Counter()
++
+     def _skipped_total() -> int:
+         return len(
+             set(missing_in_db)
+@@ -3514,7 +3667,7 @@ def main() -> int:
+                         warns = validate_and_fix_rewrite(item, rows_by_id[rid])
+                         warnings_by_id[rid] = " | ".join(warns)
+                         for w in warns:
+-                            LOGGER.warning(f"ID {rid} (CACHE): {w}")
++                            log_initial_warning(rid, "CACHE", w)
+                         result_by_id[rid] = item
+                 else:
+                     for rid, item in cache_hits.items():
+@@ -3753,7 +3906,7 @@ def main() -> int:
+                                     )
+                                     warnings_by_id[item.rewrite_row_id] = " | ".join(warns)
+                                     for w in warns:
+-                                        LOGGER.warning(f"ID {item.rewrite_row_id} (API): {w}")
++                                        log_initial_warning(item.rewrite_row_id, "API", w)
+ 
+                                     if STRICT_REWRITE_CHECKS:
+                                         hard = [m for m in prep_check(item.ingredients_list, item.cooking_instructions)
+@@ -3862,13 +4015,27 @@ def main() -> int:
+                     if not rewritten:
+                         continue
+ 
++                    pu = pilot_usage_by_id.get(rid, {}) if rid not in cache_hits else {}
++                    if not spending_cap_hit:
++                        try:
++                            residual = repair_overlap(rewritten, rows_by_id[rid], repair_stats,
++                                lambda text, targets: request_repair(
++                                    rid, text, targets, repair_stats, batch_number, client, ds_client, pu))
++                            if residual is not None:
++                                notes = [w for w in warnings_by_id.get(rid, "").split(" | ")
++                                         if w and not w.startswith("SOURCE_OVERLAP:")]
++                                if residual:
++                                    LOGGER.warning("ID %s: %s", rid, residual)
++                                    notes.append(residual)
++                                warnings_by_id[rid] = " | ".join(notes)
++                        except SpendingCapExhaustedError:
++                            spending_cap_hit = True
+                     src_servings = normalize_servings(rows_by_id[rid].get("serves")) or 1
+                     source_tag = "CACHE" if rid in cache_hits else "API"
+ 
+                     LOGGER.info(f"[{source_tag}] ID {rid} | Порции: {src_servings} -> {rewritten.servings}")
+ 
+                     if PILOT_MODE:
+-                        pu = pilot_usage_by_id.get(rid, {}) if rid not in cache_hits else {}
+                         pilot_records_by_id[rid] = build_pilot_record(
+                             recipe_id=rid,
+                             provider=LLM_PROVIDER,
+@@ -4020,6 +4187,9 @@ def main() -> int:
+             pass
+ 
+         LOGGER.info("=== ЗАВЕРШЕНО ===")
++        if APP_MODE == "adapt":
++            LOGGER.info("overlap_repair: вызовов %d, исправлено %d, остаток %d",
++                        repair_stats["calls"], repair_stats["fixed"], repair_stats["remaining"])
+         LOGGER.info(f"Аккаунт: {SESSION_TRACKER.account_label} | key_fp: {SESSION_TRACKER.key_fp or '-'}")
+         if SESSION_TRACKER.requests > 0:
+             LOGGER.info("=== РАСХОДЫ НА API (СЕАНС) ===")
+diff --git a/tests/test_r46_source_overlap.py b/tests/test_r46_source_overlap.py
+index f87dece..a8a25a0 100644
+--- a/tests/test_r46_source_overlap.py
++++ b/tests/test_r46_source_overlap.py
+@@ -27,7 +27,7 @@ PAIRS = [
+ 
+ class SourceOverlapTests(unittest.TestCase):
+     def test_10499_normalization(self):
+-        self.assertEqual(CHECKS_VERSION, "c13")
++        self.assertEqual(CHECKS_VERSION, "c14")
+         label = source_overlap_check(STEAK.upper(), PAIRS[0][2])
+         self.assertTrue(label.startswith("SOURCE_OVERLAP: 17 words: "))
+         long = source_overlap_check(STEAK * 4, STEAK * 4)
+diff --git a/tests/test_r47_overlap_repair.py b/tests/test_r47_overlap_repair.py
+new file mode 100644
+index 0000000..f084431
+--- /dev/null
++++ b/tests/test_r47_overlap_repair.py
+@@ -0,0 +1,173 @@
++"""Offline pilot excerpts from the book audit and the 20261226_203914 run."""
++import importlib.util
++import json
++import os
++import sys
++import tempfile
++import unittest
++from collections import Counter
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++from checks import find_overlap_spans
++from tools.deepseek_client import DeepSeekClient
++from tools.wave_helper import write_wave_summary
++
++spec = importlib.util.spec_from_file_location("offline_rw", ROOT / "rewr-transl.py")
++rw = importlib.util.module_from_spec(spec)
++sys.modules[spec.name] = rw
++with patch("dotenv.load_dotenv"), patch.dict(os.environ, {"APP_MODE": "adapt",
++        "LLM_PROVIDER": "deepseek", "DRY_RUN": "true"}, clear=True):
++    spec.loader.exec_module(rw)
++
++PORK = "Pour half of the seasoning mixture over the vegetables and toss to coat evenly."
++FIX = "Toss the vegetables with half the seasoning mixture for an even coating."
++CHOPS = "In a small bowl, mix the kosher salt, black pepper, paprika, and garlic powder."
++SOURCE = CHOPS + " Rub the mixture on both sides of the chops."
++PILOT = CHOPS + " Rub the mixture over both sides of the chops."
++RISOTTO = "season with the salt and pepper. Cook for a further 2-3"
++RICE = "Season with the salt and black pepper. Cook for a further 2-3 minutes, until the cheese has melted."
++
++
++class RepairTests(unittest.TestCase):
++    def setUp(self):
++        self.stats = Counter()
++        self.ask = Mock(return_value=FIX)
++        self.row = dict(recipe_id=9374, ingredients_list="1 cup vegetables", serves=4,
++                        cooking_instructions=PORK)
++        self.item = rw.RewrittenRecipe(rewrite_row_id=9374, ingredients_list="1 cup vegetables",
++            servings=4, cooking_instructions="Wash all the vegetables.\n\n" + PORK + " Serve warm.")
++        self.old = self.item.cooking_instructions
++
++    def repair(self):
++        return rw.repair_overlap(self.item, self.row, self.stats, self.ask)
++
++    def test_9086_all_positions(self):
++        spans = find_overlap_spans(SOURCE + " Then " + PORK, PILOT + " Next " + PORK, 8)
++        self.assertEqual([s["sentences"] for s in spans], [[0, 1], [2]])
++        self.assertEqual(spans[-1]["start"], len(PILOT + " Next "))
++        self.assertFalse(find_overlap_spans("salt and pepper", "salt and pepper", 2))
++
++    def test_5671_threshold(self):
++        self.row["cooking_instructions"] = RISOTTO
++        self.item.cooking_instructions = RICE
++        self.repair()
++        self.ask.assert_not_called()
++        with patch.object(rw, "OVERLAP_REPAIR_MIN_WORDS", 6):
++            self.repair()
++        self.ask.assert_called_once()
++
++    def test_9374_splice(self):
++        self.assertEqual(self.repair(), "")
++        self.ask.assert_called_once_with(self.old, [PORK])
++        self.assertEqual(self.item.cooking_instructions, self.old.replace(PORK, FIX))
++        self.assertEqual(self.stats["fixed"], 1)
++
++    def test_9374_disabled(self):
++        for option, value in [("OVERLAP_REPAIR", False), ("APP_MODE", "translate"),
++                              ("APP_MODE", "rewrite"), ("LLM_PROVIDER", "unknown")]:
++            with patch.object(rw, option, value):
++                self.repair()
++        self.ask.assert_not_called()
++
++    def test_9374_residual(self):
++        self.ask.return_value = PORK.replace("Pour", "Drizzle")
++        self.assertIn("SOURCE_OVERLAP", self.repair())
++        self.ask.assert_called_once()
++        self.assertIn("Drizzle", self.item.cooking_instructions)
++        self.assertEqual(self.stats["remaining"], 1)
++
++    def test_9374_tie_keeps_original(self):
++        self.ask.return_value = PORK.upper()
++        self.assertTrue(self.repair())
++        self.ask.assert_called_once()
++        self.assertEqual(self.item.cooking_instructions, self.old)
++
++    def test_9374_unsafe(self):
++        original = PORK + " Roast the pork for 15 minutes to 145°F."
++        for change in ["15 seconds to 145°F", "15 minutes to 140°F", "10 minutes to 145°F"]:
++            self.item.cooking_instructions = self.row["cooking_instructions"] = original
++            self.ask.return_value = FIX + " Roast the pork for " + change + "."
++            self.repair()
++            self.assertEqual(self.item.cooking_instructions, original)
++
++    def test_9374_prep_failure(self):
++        with patch.object(rw, "prep_check", return_value=["dice"]) as prep:
++            self.repair()
++            prep.assert_called_once()
++        self.assertEqual(self.item.cooking_instructions, self.old)
++
++    def test_9086_stage_order_and_atomic_rejection(self):
++        roast = "Roast the chops to 145°F. Rest for 5 minutes."
++        text = PORK + "\n" + roast
++        blocks = [(0, len(PORK)), (len(PORK) + 1, len(text))]
++        unsafe = "Rest the chops to 145°F. Roast for 5 minutes."
++        self.assertEqual(rw.splice_repair(text, blocks, FIX + "\n" + unsafe, "chops"), text)
++        safe = "To 145°F, roast the chops. Rest for 5 minutes."
++        self.assertEqual(rw.splice_repair(text, blocks, "Mix.\n" + safe, "chops"), text)
++        self.assertEqual(rw.splice_repair(text, blocks, FIX + "\n" + safe, "chops"), FIX + "\n" + safe)
++
++    def test_9374_no_retry_on_failure(self):
++        self.ask.side_effect = ValueError()
++        self.assertTrue(self.repair())
++        self.ask.assert_called_once()
++        self.assertEqual(self.item.cooking_instructions, self.old)
++
++    def test_9374_ledger_cache_limit(self):
++        with tempfile.TemporaryDirectory() as tmp, patch.object(rw, "CACHE_DIR", Path(tmp)), \
++                patch.dict(os.environ, WAVE_NAME="offline"), patch.object(rw, "PILOT_MODE", True):
++            for provider in ("deepseek", "gemini"):
++                with self.subTest(provider=provider), patch.object(rw, "LLM_PROVIDER", provider), \
++                        patch.object(rw, "ACTIVE_MODEL", getattr(rw, provider.upper() + "_MODEL")), \
++                        patch.object(rw, "SESSION_TRACKER", rw.SessionCostTracker()) as tracker:
++                    tracker.USAGE_LOG = Path(tmp) / (provider + ".csv")
++                    tracker.hub_ledger_path = Path(tmp) / (provider + ".jsonl")
++                    tracker.run_ts = "offline"
++                    client = Mock()
++                    answer = json.dumps({"cooking_instructions": FIX})
++                    session = Mock()
++                    session.post.return_value.status_code = 200
++                    session.post.return_value.json.return_value = dict(
++                        choices=[dict(message=dict(content=answer))],
++                        usage=dict(prompt_tokens=1000, completion_tokens=50, total_tokens=1050))
++                    ds_client = DeepSeekClient("offline", session=session)
++                    client.models.generate_content.return_value = SimpleNamespace(text=answer,
++                        usage_metadata=SimpleNamespace(prompt_token_count=1000, candidates_token_count=50,
++                                                       total_token_count=1050))
++                    pilot = {}
++                    def request(text):
++                        return rw.request_repair(9374, text, [PORK], self.stats, 1, client, ds_client, pilot)
++                    self.assertEqual(request(self.old), FIX)
++                    self.assertEqual(request(self.old), FIX)
++                    with patch.object(rw, "MAX_RUN_COST_USD", tracker.total_cost_usd):
++                        self.assertIsNone(request(self.old + " Extra."))
++                    self.assertEqual(tracker.requests, 1)
++                    if provider == "deepseek":
++                        session.post.assert_called_once()
++                        body = session.post.call_args.kwargs["json"]
++                        self.assertNotIn("rewrite_row_id", body["messages"][0]["content"])
++                        self.assertEqual(body["model"], rw.ACTIVE_MODEL)
++                    else:
++                        client.models.generate_content.assert_called_once()
++                    self.assertGreater(pilot["cost_usd"], 0)
++                    self.assertEqual(len(tracker.USAGE_LOG.read_text().splitlines()), 2)
++                    events = [json.loads(line) for line in tracker.hub_ledger_path.read_text(
++                        encoding="utf-8-sig").splitlines()]
++                    self.assertEqual([e["status"] for e in events], ["attempt", "ok"])
++                    self.assertEqual(events[-1]["wave_name"], "offline")
++                    self.assertEqual(events[-1]["provider"], provider)
++
++    def test_9374_summary(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            log = Path(tmp) / "run.log"
++            line = "overlap_repair: вызовов 1, исправлено 0, остаток 1"
++            log.write_text("INFO | " + line, encoding="utf-8")
++            out = write_wave_summary(Path(tmp) / "summary.md", log, {}, 0, "offline")
++            self.assertEqual(out.read_text(encoding="utf-8").count(line), 1)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/deepseek_client.py b/tools/deepseek_client.py
+index 14042f0..0a5e633 100644
+--- a/tools/deepseek_client.py
++++ b/tools/deepseek_client.py
+@@ -158,9 +158,10 @@ class DeepSeekClient:
+         user_prompt: str,
+         *,
+         model: str | None = None,
++        batch_schema: bool = True,
+     ) -> dict[str, Any]:
+         sys_text = (system_prompt or "").rstrip()
+-        if "rewrite_row_id" not in sys_text:
++        if batch_schema and "rewrite_row_id" not in sys_text:
+             sys_text += _JSON_SCHEMA_SUFFIX
+         return {
+             "model": model or self.model,
+@@ -181,8 +182,9 @@ class DeepSeekClient:
+         user_prompt: str,
+         *,
+         model: str | None = None,
++        batch_schema: bool = True,
+     ) -> DeepSeekResponse:
+-        body = self.build_request_body(system_prompt, user_prompt, model=model)
++        body = self.build_request_body(system_prompt, user_prompt, model=model, batch_schema=batch_schema)
+         headers = {
+             "Authorization": f"Bearer {self._api_key}",
+             "Content-Type": "application/json",
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index 2e99e3c..74c23f1 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -17,6 +17,7 @@
+     "tests\test_r39_safety_brand_checks.py",
+     "tests\test_r40_prompt_v3_7.py",
+     "tests\test_r46_source_overlap.py",
++    "tests\test_r47_overlap_repair.py",
+     "tests\test_adapt_safety.py",
+     "tests\test_brand_cleanup.py",
+     "tests\test_name_normalize.py",
+diff --git a/tools/wave_helper.py b/tools/wave_helper.py
+index c323e1c..1b5f3aa 100644
+--- a/tools/wave_helper.py
++++ b/tools/wave_helper.py
+@@ -287,6 +287,9 @@ def write_wave_summary(
+     ]
+     if env.get("PILOT_MODE") == "1":
+         lines.append("- Пилот (`PILOT_MODE`): `1` (без записи в БД)")
++    repair = re.search(r"overlap_repair: вызовов \d+, исправлено \d+, остаток \d+", log_text)
++    if repair:
++        lines.append("- " + repair.group())
+     if app_mode == "translate":
+         lines.extend([
+             f"- Целевая локаль: `{env.get('TARGET_LOCALE', '')}` (`market={env.get('TARGET_MARKET', '')}`, `currency={env.get('TARGET_CURRENCY', '')}`)",
