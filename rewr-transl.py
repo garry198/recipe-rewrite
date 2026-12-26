@@ -2884,6 +2884,10 @@ def validate_and_fix_rewrite(item: RewrittenRecipe, src_row: dict[str, Any]) -> 
 
     warns.extend(safety_temp_check(item.ingredients_list, item.cooking_instructions))
     warns.extend(brand_check(item.ingredients_list, item.cooking_instructions, item.dish_name))
+    from checks import source_overlap_check
+    overlap = source_overlap_check(src_row.get("cooking_instructions") or "", item.cooking_instructions)
+    if overlap:
+        warns.append(overlap)
     return warns
 
 

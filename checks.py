@@ -7,12 +7,74 @@ import yaml
 
 # Версия самих проверок — участвует в run_hash скрипта, чтобы при изменении
 # логики кэш инвалидировался. Поднимайте при любой правке этого файла.
-CHECKS_VERSION = "c12"
+CHECKS_VERSION = "c13"
 
 
 # ---------- 1. Проверка количеств в ингредиентах (рерайт) ----------
 _QN = r"\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?"
 _QU = r"tsps?|tbsps?|teaspoons?|tablespoons?|cups?|c\.|oz|ounces?|lbs?|pounds?|fl\s*oz|sticks?|pints?|pt|quarts?|qt"
+
+STOCK_PHRASES = (
+    "preheat the oven to", "preheat the oven", "season with salt and pepper",
+    "bring to a boil", "let cool", "serve warm", "store leftovers",
+    "in an airtight container", "in the refrigerator", "for up to",
+)
+_STOCK_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, STOCK_PHRASES)) + r")\b")
+_FOOD_WORDS = set("""
+salt kosher sea black pepper red white ground freshly sugar brown flour all purpose
+butter unsalted milk cream heavy cheese parmesan mozzarella egg eggs water oil olive
+extra virgin vegetable garlic onion onions powder cloves clove minced chopped fresh
+lemon juice zest rind lime vinegar honey vanilla extract baking soda cinnamon paprika
+chicken breast pork beef stock broth tomatoes tomato basil parsley cilantro ginger
+carrots potatoes rice sesame seeds flakes nuts chocolate chips yogurt coconut sauce
+soy dried oregano thyme cayenne cumin spinach asparagus zucchini cauliflower
+""".split())
+_MEASURE = re.compile(
+    rf"(?:{_QU}|g|kg|ml|l|grams?|inches|inch|degrees?|fahrenheit|celsius|[fc]|"
+    r"seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)", re.I
+)
+_WORD = re.compile(r"\d+(?:[./]\d+)?|[^\W\d_]+|[¼½¾⅓⅔⅛⅜⅝⅞]")
+
+
+def _overlap_tokens(text):
+    for match in _WORD.finditer(text or ""):
+        word = match.group().casefold()
+        if word[0].isnumeric():
+            word = "<number>"
+        elif _MEASURE.fullmatch(word):
+            word = "<unit>"
+        yield word, match.start(), match.end()
+
+
+def longest_source_overlap(source_instructions: str, rewrite_instructions: str) -> tuple[int, str]:
+    """Track lengths of matching suffixes, keeping only the previous row."""
+    positions = {}
+    for i, (word, _, _) in enumerate(_overlap_tokens(source_instructions)):
+        positions.setdefault(word, set()).add(i)
+    tokens = list(_overlap_tokens(rewrite_instructions))
+    previous = {}
+    best = 0
+    fragment = ""
+    for j, (word, _, end) in enumerate(tokens):
+        current = {}
+        for i in positions.get(word, ()):
+            size = current[i] = previous.get(i - 1, 0) + 1
+            if size <= best or (j + 1 < len(tokens) and i + 1 in positions.get(tokens[j + 1][0], ())):
+                continue
+            start = j + 1 - size
+            words = " ".join(t[0] for t in tokens[start:j + 1])
+            rest = set(_STOCK_RE.sub(" ", words).split())
+            if rest - _FOOD_WORDS - {"<number>", "<unit>", "and", "of", "for", "to"}:
+                best = size
+                fragment = " ".join(rewrite_instructions[tokens[start][1]:end].split())[:120]
+        previous = current
+    return best, fragment
+
+
+def source_overlap_check(source_instructions: str, rewrite_instructions: str, min_words: int = 8) -> str:
+    size, fragment = longest_source_overlap(source_instructions, rewrite_instructions)
+    return f"SOURCE_OVERLAP: {size} words: {fragment}" if size and size >= min_words else ""
+
 _LEAD = re.compile(
     rf"^\s*(?P<n>{_QN})(?:\s*(?:-|to)\s*(?P<n2>{_QN}))?(?![\d%/])\s*(?P<u>{_QU})?(?:\b|(?<=\.))",
     re.I,
