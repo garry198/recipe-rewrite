@@ -14,6 +14,7 @@ from typing import Any, Sequence
 import sys
 
 sys.path.insert(0, r"C:\kdp\shared")
+import ledger_dedupe
 import ledger_lock
 import pricing_rates
 
@@ -250,48 +251,48 @@ def calculate_remaining_quota_usd(
         log.warning(f"В quota_state.json ({q_path}) некорректный billing_floor_at")
         return None
 
-    spent_after_floor = 0.0
-    l_path = resolve_hub_ledger_path(ledger_path)
-    if l_path is not None and l_path.is_file():
-        by_attempt: dict[str, tuple[str, float]] = {}
-        try:
-            lines = l_path.read_text(encoding="utf-8").splitlines()
-        except OSError as exc:
-            log.warning(f"Не удалось прочитать usage.jsonl ({l_path}): {exc}")
-            lines = []
-        for idx, line in enumerate(lines, start=1):
-            text = line.strip()
-            if not text:
-                continue
-            try:
-                ev = json.loads(text)
-            except ValueError:
-                log.warning(f"Пропущена битая строка {idx} в {l_path}")
-                continue
-            if not isinstance(ev, dict):
-                continue
-            if str(ev.get("provider") or "gemini").strip().lower() != "gemini":
-                continue
-            ev_dt = _parse_utc_iso(ev.get("timestamp"))
-            if ev_dt is None or ev_dt <= floor_dt:
-                continue
-            raw_cost = ev.get("estimated_cost_usd")
-            try:
-                ev_cost = float(raw_cost) if raw_cost is not None else 0.0
-            except (TypeError, ValueError):
-                ev_cost = 0.0
-            ev_status = str(ev.get("status") or "ok").strip().lower()
-            aid = ev.get("attempt_id")
-            if isinstance(aid, str) and aid.strip():
-                aid_key = aid.strip()
-                prev = by_attempt.get(aid_key)
-                if prev is None or prev[0] == "attempt" or ev_status != "attempt":
-                    by_attempt[aid_key] = (ev_status, ev_cost)
-            else:
-                spent_after_floor += ev_cost
-        spent_after_floor += sum(c for _, c in by_attempt.values())
+    snapshot = _ledger_snapshot(ledger_path, log)
 
-    return round(monthly_limit - billing_floor - spent_after_floor, 6)
+    def after_floor(events):
+        return sum(
+            _event_cost(ev) for ev in events
+            if str(ev.get("provider") or "gemini").strip().lower() == "gemini"
+            and (ts := _parse_utc_iso(ev.get("timestamp"))) is not None and ts > floor_dt
+        )
+
+    spent = after_floor(snapshot.events)
+    reserved = after_floor(snapshot.open_events)
+    return round(monthly_limit - billing_floor - spent - reserved, 6)
+
+
+def _ledger_snapshot(ledger_path, log):
+    path = resolve_hub_ledger_path(ledger_path)
+    try:
+        rows = ledger_dedupe.read_jsonl_events(path) if path is not None else []
+    except OSError as exc:
+        log.warning("Не удалось прочитать usage.jsonl (%s): %s", path, exc)
+        rows = []
+    snapshot = ledger_dedupe.dedupe_events(rows)
+    if snapshot.corrupt_lines:
+        log.warning("Пропущено повреждённых строк в %s: %d", path, snapshot.corrupt_lines)
+    return snapshot
+
+
+def _event_cost(event):
+    try:
+        return float(event.get("estimated_cost_usd") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def open_run_reserves_usd(run_id: str, provider: str, ledger_path=None) -> float:
+    """Резервы текущей волны. Факт уже учтён в SessionCostTracker."""
+    snapshot = _ledger_snapshot(ledger_path, logging.getLogger(__name__))
+    return round(sum(
+        _event_cost(ev) for ev in snapshot.open_events
+        if ev.get("consumer") == "rewrite" and ev.get("run_id") == run_id
+        and str(ev.get("provider") or "gemini").strip().lower() == provider
+    ), 6)
 
 
 def extract_error_info(exc: BaseException) -> tuple[int | None, str]:

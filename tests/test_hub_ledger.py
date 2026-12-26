@@ -604,7 +604,7 @@ class TestHubUsageLedger(unittest.TestCase):
                 # Пара attempt + ok после floor — учитывается только ok (0.015), без двойного счёта
                 {"timestamp": "2026-12-07T08:05:00+00:00", "status": "attempt", "attempt_id": "a1", "estimated_cost_usd": 0.01},
                 {"timestamp": "2026-12-07T08:05:05+00:00", "status": "ok", "attempt_id": "a1", "estimated_cost_usd": 0.015},
-                # Висячий attempt без итога — учитывается по оценке (0.005)
+                # Просроченный attempt без итога больше не занимает бюджет
                 {"timestamp": "2026-12-07T08:10:00+00:00", "status": "attempt", "attempt_id": "a2", "estimated_cost_usd": 0.005},
                 # Старая запись без attempt_id после floor — учитывается (0.01)
                 {"timestamp": "2026-12-07T08:15:00+00:00", "status": "ok", "estimated_cost_usd": 0.01},
@@ -615,12 +615,12 @@ class TestHubUsageLedger(unittest.TestCase):
             )
 
             rem = calculate_remaining_quota_usd(quota_path, ledger_path, logger=self.logger)
-            self.assertAlmostEqual(rem, 11.0 - 9.47 - 0.03, places=6)
+            self.assertAlmostEqual(rem, 11.0 - 9.47 - 0.025, places=6)
 
             tracker = self.ns["SessionCostTracker"]()
             tracker.hub_quota_path = quota_path
             tracker.hub_ledger_path = ledger_path
-            # 1000 рецептов -> оценка ~$2.625 > остаток $1.50
+            # 1000 рецептов -> оценка ~$2.625 > остаток $1.505
             self.assertFalse(
                 self.ns["check_wave_quota"](
                     1000, "gemini-3.8-flash", ignore_quota=False, tracker=tracker, logger=self.logger

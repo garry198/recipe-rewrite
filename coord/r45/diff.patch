@@ -1,0 +1,307 @@
+diff --git a/docs/STATE.md b/docs/STATE.md
+index 4a532ab..2ed35ca 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -15,6 +15,7 @@
+
+ ## Дорожная карта (порядок)
+ - r46 — v3_8 и CHECKS c13 меняют ключ кэша. В adapt SOURCE_OVERLAP предупреждает от 8 слов без пропуска рецепта, офлайн-проверка доступна в tools/scan_source_overlap.py.
++- r45 — квота Gemini учитывает события без дублей и открытые резервы, лимит волны учитывает резервы текущего запуска до 24 часов. Проверены границы тарифов DeepSeek.
+ - r44 — тарифы v2 по времени события, остановка платных запросов без цены и запись usage.jsonl через общую блокировку.
+ - r01 — инвентаризация БД и контрактов (без кода) (**слита** в `main`)
+ - r02 — промпт v3_5 как дефолт (дубликат v3_6 удалён), порог масштабирования 8, тесты (**слита** в `main`)
+diff --git a/rewr-transl.py b/rewr-transl.py
+index 5451ff7..620bed4 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -1244,7 +1244,7 @@ class SessionCostTracker:
+                 from hub_usage_ledger import append_usage_event as _append, build_usage_event as _build
+         eff_provider = (provider or getattr(self, "provider", "gemini") or "gemini").strip().lower()
+         eff_period = pricing_period or (
+-            get_pricing_period() if eff_provider == "deepseek" else "standard"
++            get_pricing_period(timestamp) if eff_provider == "deepseek" else "standard"
+         )
+         event = _build(
+             timestamp=timestamp,
+@@ -1291,6 +1291,11 @@ class SessionCostTracker:
+             return None
+         return self._attempt_by_resp_id.pop(id(response), None)
+
++    def cost_with_reserves_usd(self) -> float:
++        from tools.hub_usage_ledger import open_run_reserves_usd
++        reserved = open_run_reserves_usd(self.run_ts, self.provider, self.hub_ledger_path)
++        return round(self.total_cost_usd + reserved, 6)
++
+     def record_attempt(
+         self,
+         model_name: str,
+@@ -3393,11 +3398,12 @@ def main() -> int:
+
+     try:
+         for batch_number, batch_ids in enumerate(batches, start=1):
+-            if check_cost_limit(SESSION_TRACKER.total_cost_usd, MAX_RUN_COST_USD):
++            budget_used = SESSION_TRACKER.cost_with_reserves_usd() if MAX_RUN_COST_USD > 0 else 0.0
++            if check_cost_limit(budget_used, MAX_RUN_COST_USD):
+                 remaining_ids = [rid for b in batches[batch_number - 1:] for rid in b]
+                 LOGGER.error(
+                     f"Достигнут лимит расхода MAX_RUN_COST_USD=${MAX_RUN_COST_USD:.4f} "
+-                    f"(накоплено ${SESSION_TRACKER.total_cost_usd:.4f}). Остановка до следующего батча."
++                    f"(с резервами ${budget_used:.4f}). Остановка до следующего батча."
+                 )
+                 LOGGER.error(
+                     f"Остановка волны: причина=MAX_RUN_COST_USD | "
+diff --git a/tests/test_hub_ledger.py b/tests/test_hub_ledger.py
+index 3e95d0b..43ab66d 100644
+--- a/tests/test_hub_ledger.py
++++ b/tests/test_hub_ledger.py
+@@ -604,7 +604,7 @@ class TestHubUsageLedger(unittest.TestCase):
+                 # Пара attempt + ok после floor — учитывается только ok (0.015), без двойного счёта
+                 {"timestamp": "2026-12-07T08:05:00+00:00", "status": "attempt", "attempt_id": "a1", "estimated_cost_usd": 0.01},
+                 {"timestamp": "2026-12-07T08:05:05+00:00", "status": "ok", "attempt_id": "a1", "estimated_cost_usd": 0.015},
+-                # Висячий attempt без итога — учитывается по оценке (0.005)
++                # Просроченный attempt без итога больше не занимает бюджет
+                 {"timestamp": "2026-12-07T08:10:00+00:00", "status": "attempt", "attempt_id": "a2", "estimated_cost_usd": 0.005},
+                 # Старая запись без attempt_id после floor — учитывается (0.01)
+                 {"timestamp": "2026-12-07T08:15:00+00:00", "status": "ok", "estimated_cost_usd": 0.01},
+@@ -615,12 +615,12 @@ class TestHubUsageLedger(unittest.TestCase):
+             )
+
+             rem = calculate_remaining_quota_usd(quota_path, ledger_path, logger=self.logger)
+-            self.assertAlmostEqual(rem, 11.0 - 9.47 - 0.03, places=6)
++            self.assertAlmostEqual(rem, 11.0 - 9.47 - 0.025, places=6)
+
+             tracker = self.ns["SessionCostTracker"]()
+             tracker.hub_quota_path = quota_path
+             tracker.hub_ledger_path = ledger_path
+-            # 1000 рецептов -> оценка ~$2.625 > остаток $1.50
++            # 1000 рецептов -> оценка ~$2.625 > остаток $1.505
+             self.assertFalse(
+                 self.ns["check_wave_quota"](
+                     1000, "gemini-3.8-flash", ignore_quota=False, tracker=tracker, logger=self.logger
+diff --git a/tests/test_r45_ledger_dedupe.py b/tests/test_r45_ledger_dedupe.py
+new file mode 100644
+index 0000000..281333a
+--- /dev/null
++++ b/tests/test_r45_ledger_dedupe.py
+@@ -0,0 +1,106 @@
++"""Offline checks for r45 ledger snapshots and DeepSeek estimates."""
++import json
++import logging
++import os
++import shutil
++import tempfile
++import unittest
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++from unittest.mock import patch
++
++from test_hub_ledger import _load_tracker_and_retries
++from tools import hub_usage_ledger as hub
++
++
++class LedgerBudget(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        root = Path(tmp.name)
++        self.path = root / "usage.jsonl"
++        self.quota = root / "quota.json"
++        self.now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
++        self.quota.write_text(json.dumps(dict(monthly_limit_usd=20, billing_floor_usd=5,
++                                             billing_floor_at="2026-12-01T00:00:00Z")))
++        self.enterContext(patch.dict(os.environ, HUB_USAGE_LEDGER=str(self.path),
++                                     HUB_QUOTA_STATE=str(self.quota)))
++        dedupe = hub.ledger_dedupe.dedupe_events
++        self.enterContext(patch.object(hub.ledger_dedupe, "dedupe_events",
++                                       side_effect=lambda rows: dedupe(rows, now=self.now)))
++        self.ns = _load_tracker_and_retries(logging.getLogger("r45"))
++        self.tracker = self.ns["SessionCostTracker"]()
++        self.tracker.run_ts = "wave"
++        self.event = dict(timestamp=self.now.isoformat(), consumer="rewrite", run_id="wave",
++                          provider="gemini", status="attempt", attempt_id="a", estimated_cost_usd=2)
++
++    def write(self, *rows):
++        self.path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
++
++    def test_duplicate_and_latest_final(self):
++        legacy = dict(timestamp=self.now.isoformat(), estimated_cost_usd=1)
++        final = dict(self.event, status="ok", estimated_cost_usd=3)
++        older = dict(final, timestamp=(self.now - timedelta(minutes=1)).isoformat(), estimated_cost_usd=9)
++        self.write(legacy, legacy, final, older, self.event)
++        self.assertEqual(hub.calculate_remaining_quota_usd(), 11)
++        self.assertEqual(self.tracker.cost_with_reserves_usd(), 0)
++
++    def test_open_reserve_limit_and_close(self):
++        self.tracker.total_cost_usd = 3
++        self.write(self.event, self.event, dict(self.event, attempt_id="b", run_id="other"),
++                   dict(self.event, attempt_id="c", provider="deepseek"),
++                   dict(self.event, attempt_id="d", consumer="cost"))
++        self.assertEqual(hub.calculate_remaining_quota_usd(), 9)
++        self.assertEqual(self.tracker.cost_with_reserves_usd(), 5)
++        self.assertTrue(self.ns["check_cost_limit"](self.tracker.cost_with_reserves_usd(), 5))
++        self.assertEqual(self.tracker.total_cost_usd, 3)
++        self.write(self.event, dict(self.event, status="error", estimated_cost_usd=None))
++        self.assertEqual(self.tracker.cost_with_reserves_usd(), 3)
++        self.assertEqual(hub.calculate_remaining_quota_usd(), 15)
++
++    def test_ttl_boundary(self):
++        cutoff = self.now - timedelta(days=1)
++        for seconds, reserve in [(0, 0), (1, 2)]:
++            self.write(dict(self.event, timestamp=(cutoff + timedelta(seconds=seconds)).isoformat()))
++            self.assertEqual(hub.calculate_remaining_quota_usd(), 15 - reserve)
++            self.assertEqual(self.tracker.cost_with_reserves_usd(), reserve)
++
++    def test_disabled_ledger(self):
++        os.environ["HUB_USAGE_LEDGER"] = ""
++        with patch.object(hub.ledger_dedupe, "read_jsonl_events") as read:
++            self.assertEqual(hub.calculate_remaining_quota_usd(), 15)
++            self.assertEqual(self.tracker.cost_with_reserves_usd(), 0)
++            read.assert_not_called()
++
++    def test_deepseek_utc_blocks(self):
++        pricing = self.path.with_name("pricing.json")
++        shutil.copyfile(hub.DEFAULT_HUB_PRICING_PATH, pricing)
++        os.environ["HUB_PRICING_PATH"] = str(pricing)
++        self.addCleanup(hub.clear_pricing_cache)
++        cfg = json.loads(pricing.read_text(encoding="utf-8"))
++        model = "deepseek-flash"
++        self.tracker.provider = "deepseek"
++        self.ns["get_pricing_period"] = hub.get_pricing_period
++        for hour, peak in [(0, False), (1, True), (2, True), (4, False), (5, False),
++                           (6, True), (8, True), (10, False)]:
++            ts = self.now.replace(hour=hour)
++            with self.subTest(hour=hour), patch.object(hub, "datetime", wraps=datetime) as clock:
++                clock.now.return_value = ts
++                self.ns["datetime"] = clock
++                wave, known = hub.pricing_rates.price_event(cfg, model, ts, 15000, 0, 4000)
++                self.assertTrue(known)
++                self.assertEqual(hub.estimate_wave_cost_usd(10, model), round(wave, 6))
++                # A second clock read may cross a tariff boundary.
++                clock.now.side_effect = [ts, ts.replace(hour=0 if peak else 2)]
++                self.tracker.record_attempt(model, "x" * 8000)
++                row = json.loads(self.path.read_text().splitlines()[-1])
++                amount, known = hub.pricing_rates.price_event(cfg, model, row["timestamp"], 2000, 0, 1000)
++                self.assertTrue(known)
++                self.assertEqual(datetime.fromisoformat(row["timestamp"]), ts)
++                self.assertEqual(row["pricing_period"], "peak" if peak else "off_peak")
++                self.assertEqual(row["estimated_cost_usd"], round(amount, 6))
++                self.assertEqual(row["estimated_cost_usd"], 0.0018 if peak else 0.0009)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/hub_usage_ledger.py b/tools/hub_usage_ledger.py
+index 4ec25d7..7fbcdbc 100644
+--- a/tools/hub_usage_ledger.py
++++ b/tools/hub_usage_ledger.py
+@@ -14,6 +14,7 @@ from typing import Any, Sequence
+ import sys
+
+ sys.path.insert(0, r"C:\kdp\shared")
++import ledger_dedupe
+ import ledger_lock
+ import pricing_rates
+
+@@ -250,48 +251,48 @@ def calculate_remaining_quota_usd(
+         log.warning(f"В quota_state.json ({q_path}) некорректный billing_floor_at")
+         return None
+
+-    spent_after_floor = 0.0
+-    l_path = resolve_hub_ledger_path(ledger_path)
+-    if l_path is not None and l_path.is_file():
+-        by_attempt: dict[str, tuple[str, float]] = {}
+-        try:
+-            lines = l_path.read_text(encoding="utf-8").splitlines()
+-        except OSError as exc:
+-            log.warning(f"Не удалось прочитать usage.jsonl ({l_path}): {exc}")
+-            lines = []
+-        for idx, line in enumerate(lines, start=1):
+-            text = line.strip()
+-            if not text:
+-                continue
+-            try:
+-                ev = json.loads(text)
+-            except ValueError:
+-                log.warning(f"Пропущена битая строка {idx} в {l_path}")
+-                continue
+-            if not isinstance(ev, dict):
+-                continue
+-            if str(ev.get("provider") or "gemini").strip().lower() != "gemini":
+-                continue
+-            ev_dt = _parse_utc_iso(ev.get("timestamp"))
+-            if ev_dt is None or ev_dt <= floor_dt:
+-                continue
+-            raw_cost = ev.get("estimated_cost_usd")
+-            try:
+-                ev_cost = float(raw_cost) if raw_cost is not None else 0.0
+-            except (TypeError, ValueError):
+-                ev_cost = 0.0
+-            ev_status = str(ev.get("status") or "ok").strip().lower()
+-            aid = ev.get("attempt_id")
+-            if isinstance(aid, str) and aid.strip():
+-                aid_key = aid.strip()
+-                prev = by_attempt.get(aid_key)
+-                if prev is None or prev[0] == "attempt" or ev_status != "attempt":
+-                    by_attempt[aid_key] = (ev_status, ev_cost)
+-            else:
+-                spent_after_floor += ev_cost
+-        spent_after_floor += sum(c for _, c in by_attempt.values())
+-
+-    return round(monthly_limit - billing_floor - spent_after_floor, 6)
++    snapshot = _ledger_snapshot(ledger_path, log)
++
++    def after_floor(events):
++        return sum(
++            _event_cost(ev) for ev in events
++            if str(ev.get("provider") or "gemini").strip().lower() == "gemini"
++            and (ts := _parse_utc_iso(ev.get("timestamp"))) is not None and ts > floor_dt
++        )
++
++    spent = after_floor(snapshot.events)
++    reserved = after_floor(snapshot.open_events)
++    return round(monthly_limit - billing_floor - spent - reserved, 6)
++
++
++def _ledger_snapshot(ledger_path, log):
++    path = resolve_hub_ledger_path(ledger_path)
++    try:
++        rows = ledger_dedupe.read_jsonl_events(path) if path is not None else []
++    except OSError as exc:
++        log.warning("Не удалось прочитать usage.jsonl (%s): %s", path, exc)
++        rows = []
++    snapshot = ledger_dedupe.dedupe_events(rows)
++    if snapshot.corrupt_lines:
++        log.warning("Пропущено повреждённых строк в %s: %d", path, snapshot.corrupt_lines)
++    return snapshot
++
++
++def _event_cost(event):
++    try:
++        return float(event.get("estimated_cost_usd") or 0)
++    except (TypeError, ValueError):
++        return 0.0
++
++
++def open_run_reserves_usd(run_id: str, provider: str, ledger_path=None) -> float:
++    """Резервы текущей волны. Факт уже учтён в SessionCostTracker."""
++    snapshot = _ledger_snapshot(ledger_path, logging.getLogger(__name__))
++    return round(sum(
++        _event_cost(ev) for ev in snapshot.open_events
++        if ev.get("consumer") == "rewrite" and ev.get("run_id") == run_id
++        and str(ev.get("provider") or "gemini").strip().lower() == provider
++    ), 6)
+
+
+ def extract_error_info(exc: BaseException) -> tuple[int | None, str]:
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index 874d3d3..2e99e3c 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -25,6 +25,7 @@
+     "tests\test_translate_preflight.py",
+     "tests\test_audit_golden.py",
+     "tests\test_r44_pricing_v2.py",
++    "tests\test_r45_ledger_dedupe.py",
+     "tests\test_hub_ledger.py",
+     "tests\test_deepseek_pilot.py",
+     "tests\test_agent_rules.py"

@@ -1244,7 +1244,7 @@ class SessionCostTracker:
                 from hub_usage_ledger import append_usage_event as _append, build_usage_event as _build
         eff_provider = (provider or getattr(self, "provider", "gemini") or "gemini").strip().lower()
         eff_period = pricing_period or (
-            get_pricing_period() if eff_provider == "deepseek" else "standard"
+            get_pricing_period(timestamp) if eff_provider == "deepseek" else "standard"
         )
         event = _build(
             timestamp=timestamp,
@@ -1290,6 +1290,11 @@ class SessionCostTracker:
         if response is None:
             return None
         return self._attempt_by_resp_id.pop(id(response), None)
+
+    def cost_with_reserves_usd(self) -> float:
+        from tools.hub_usage_ledger import open_run_reserves_usd
+        reserved = open_run_reserves_usd(self.run_ts, self.provider, self.hub_ledger_path)
+        return round(self.total_cost_usd + reserved, 6)
 
     def record_attempt(
         self,
@@ -3393,11 +3398,12 @@ def main() -> int:
 
     try:
         for batch_number, batch_ids in enumerate(batches, start=1):
-            if check_cost_limit(SESSION_TRACKER.total_cost_usd, MAX_RUN_COST_USD):
+            budget_used = SESSION_TRACKER.cost_with_reserves_usd() if MAX_RUN_COST_USD > 0 else 0.0
+            if check_cost_limit(budget_used, MAX_RUN_COST_USD):
                 remaining_ids = [rid for b in batches[batch_number - 1:] for rid in b]
                 LOGGER.error(
                     f"Достигнут лимит расхода MAX_RUN_COST_USD=${MAX_RUN_COST_USD:.4f} "
-                    f"(накоплено ${SESSION_TRACKER.total_cost_usd:.4f}). Остановка до следующего батча."
+                    f"(с резервами ${budget_used:.4f}). Остановка до следующего батча."
                 )
                 LOGGER.error(
                     f"Остановка волны: причина=MAX_RUN_COST_USD | "
