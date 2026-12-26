@@ -1137,6 +1137,10 @@ class BatchRewriteResponse(BaseModel):
     results: list[RewrittenRecipe]
 
 
+class InstructionRepair(BaseModel):
+    cooking_instructions: str = Field(min_length=1)
+
+
 # ================= ТРЕКЕР РАСХОДОВ API =================
 def api_key_fingerprint(api_key: str | None) -> str:
     if not api_key:
@@ -2929,13 +2933,14 @@ def repair_invariants(text, ingredients):
 
 def splice_repair(text, blocks, result, ingredients):
     # One replacement per contiguous target, in order. Never copy model text outside targets.
-    parts = result.split("\n")
+    original = text
+    parts = result.splitlines()
     if len(parts) != len(blocks):
         return text
     for (a, b), part in reversed(list(zip(blocks, parts))):
         part = part.strip()
         if not part or repair_invariants(text[a:b], ingredients) != repair_invariants(part, ingredients):
-            return text
+            return original
         text = text[:a] + part + text[b:]
     return text
 
@@ -2971,6 +2976,55 @@ def repair_overlap(item, row, stats, request):
         LOGGER.warning("ID %s overlap_repair: %s", item.rewrite_row_id, exc)
     stats["remaining" if best else "fixed"] += 1
     return f"SOURCE_OVERLAP: остаток {best} слов" if best else ""
+
+
+def request_repair(rid, text, targets, stats, batch_no, client, ds_client, pilot_usage):
+    payload = json.dumps(dict(cooking_instructions=text, targets=targets), ensure_ascii=False)
+    key = json.dumps([rid, payload, OVERLAP_REPAIR_MIN_WORDS, REPAIR_PROMPT_VERSION,
+                      LLM_PROVIDER, ACTIVE_MODEL])
+    cache = CACHE_DIR / f"repair_{rid}_{hashlib.sha256(key.encode()).hexdigest()}.json"
+    if cache.is_file():
+        return InstructionRepair.model_validate_json(cache.read_bytes()).cooking_instructions
+    tracker = SESSION_TRACKER
+    if MAX_RUN_COST_USD > 0 and check_cost_limit(tracker.cost_with_reserves_usd(), MAX_RUN_COST_USD):
+        return None
+    if not get_model_pricing(ACTIVE_MODEL, logger=LOGGER)["pricing_known"]:
+        return None
+    system = (BASE_DIR / "prompts" / f"overlap_repair_prompt_{REPAIR_PROMPT_VERSION}.txt").read_text(
+        encoding="utf-8-sig")
+
+    def generate(prompt):
+        stats["calls"] += 1
+        if LLM_PROVIDER == "deepseek":
+            return ds_client.generate(system, prompt, model=ACTIVE_MODEL)
+        return client.models.generate_content(model=ACTIVE_MODEL, contents=prompt,
+            config=types.GenerateContentConfig(system_instruction=system,
+                response_mime_type="application/json", response_schema=InstructionRepair,
+                thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL)))
+
+    start = time.monotonic()
+    [(ids, response)] = call_api_with_retries(generate, [{"recipe_id": rid}], lambda _: payload,
+        retries=0, backoff=(), split_on_fail=False, tracker=tracker, batch_no=batch_no,
+        model_name=ACTIVE_MODEL)
+    context = dict(recipe_ids=ids, batch_no=batch_no, elapsed_seconds=time.monotonic() - start,
+                   attempt_id=tracker.pop_response_attempt(response))
+    before = tracker.input_tokens, tracker.output_tokens
+    if LLM_PROVIDER == "deepseek":
+        usage = response.deepseek_usage
+        cost = tracker.add_deepseek_usage(usage, ACTIVE_MODEL, **context)
+        cached = usage.prompt_cache_hit_tokens
+    else:
+        usage = response.usage_metadata
+        cost = tracker.add_usage(usage, ACTIVE_MODEL, **context)
+        cached = getattr(usage, "cached_content_token_count", 0)
+    if PILOT_MODE:
+        extra_in, extra_out = tracker.input_tokens - before[0], tracker.output_tokens - before[1]
+        for k, v in dict(input_tokens=extra_in, output_tokens=extra_out, cached_tokens=cached or 0,
+                         total_tokens=extra_in + extra_out, cost_usd=cost).items():
+            pilot_usage[k] = pilot_usage.get(k, 0) + v
+    answer = InstructionRepair.model_validate_json(response.text)
+    cache.write_text(answer.model_dump_json(), encoding="utf-8")
+    return answer.cooking_instructions
 
 
 def build_batch_prompt(rows: Sequence[dict[str, Any]]) -> str:
@@ -3463,6 +3517,8 @@ def main() -> int:
             pass
         return 2
 
+    repair_stats = Counter()
+
     def _skipped_total() -> int:
         return len(
             set(missing_in_db)
@@ -3939,13 +3995,27 @@ def main() -> int:
                     if not rewritten:
                         continue
 
+                    pu = pilot_usage_by_id.get(rid, {}) if rid not in cache_hits else {}
+                    if not spending_cap_hit:
+                        try:
+                            residual = repair_overlap(rewritten, rows_by_id[rid], repair_stats,
+                                lambda text, targets: request_repair(
+                                    rid, text, targets, repair_stats, batch_number, client, ds_client, pu))
+                            if residual is not None:
+                                notes = [w for w in warnings_by_id.get(rid, "").split(" | ")
+                                         if w and not w.startswith("SOURCE_OVERLAP:")]
+                                if residual:
+                                    LOGGER.warning("ID %s: %s", rid, residual)
+                                    notes.append(residual)
+                                warnings_by_id[rid] = " | ".join(notes)
+                        except SpendingCapExhaustedError:
+                            spending_cap_hit = True
                     src_servings = normalize_servings(rows_by_id[rid].get("serves")) or 1
                     source_tag = "CACHE" if rid in cache_hits else "API"
 
                     LOGGER.info(f"[{source_tag}] ID {rid} | Порции: {src_servings} -> {rewritten.servings}")
 
                     if PILOT_MODE:
-                        pu = pilot_usage_by_id.get(rid, {}) if rid not in cache_hits else {}
                         pilot_records_by_id[rid] = build_pilot_record(
                             recipe_id=rid,
                             provider=LLM_PROVIDER,
@@ -4097,6 +4167,9 @@ def main() -> int:
             pass
 
         LOGGER.info("=== ЗАВЕРШЕНО ===")
+        if APP_MODE == "adapt":
+            LOGGER.info("overlap_repair: вызовов %d, исправлено %d, остаток %d",
+                        repair_stats["calls"], repair_stats["fixed"], repair_stats["remaining"])
         LOGGER.info(f"Аккаунт: {SESSION_TRACKER.account_label} | key_fp: {SESSION_TRACKER.key_fp or '-'}")
         if SESSION_TRACKER.requests > 0:
             LOGGER.info("=== РАСХОДЫ НА API (СЕАНС) ===")
