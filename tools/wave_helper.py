@@ -287,9 +287,13 @@ def write_wave_summary(
     ]
     if env.get("PILOT_MODE") == "1":
         lines.append("- Пилот (`PILOT_MODE`): `1` (без записи в БД)")
+    from collections import Counter
     repair = re.search(r"overlap_repair: вызовов \d+, исправлено \d+, остаток \d+", log_text)
     if repair:
         lines.append("- " + repair.group())
+    reasons = Counter(re.findall(r"overlap_repair ID \d+: результат=\w+ причина=(\S+)", log_text))
+    for reason, count in sorted(reasons.items()):
+        lines.append(f"- overlap_repair {reason}: {count}")
     if app_mode == "translate":
         lines.extend([
             f"- Целевая локаль: `{env.get('TARGET_LOCALE', '')}` (`market={env.get('TARGET_MARKET', '')}`, `currency={env.get('TARGET_CURRENCY', '')}`)",
