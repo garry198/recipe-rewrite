@@ -3582,10 +3582,6 @@ def main() -> int:
 
     resume = bool(adapt_ids_list) and not ADAPT_FORCE
     resume_file_ready = False
-    if resume:
-        drafts = fetch_adapt_drafts(connection, ADAPT_MARKET, ADAPT_LOCALE,
-                                    adapt_ids_list, adapt_exclude_list)
-        adapt_processed_ids.extend(drafts)
     if APP_MODE == "adapt":
         adapt_rows = fetch_adapt_rows(
             connection,
@@ -3598,6 +3594,12 @@ def main() -> int:
             exclude_ids=adapt_exclude_list,
         )
         adapt_found_ids = [int(r["recipe_id"]) for r in adapt_rows]
+        if resume:
+            # The anti-join already proved these source IDs have no rewrite.
+            remaining = set(adapt_ids_list) - set(adapt_found_ids)
+            drafts = fetch_adapt_drafts(connection, ADAPT_MARKET, ADAPT_LOCALE,
+                                        remaining, adapt_exclude_list)
+            adapt_processed_ids.extend(drafts)
         eligible_adapt_rows: list[dict[str, Any]] = []
         skipped_csv: list[tuple[dict, RewrittenRecipe | None, int | None, str]] = []
         for r in adapt_rows:
