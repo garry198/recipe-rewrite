@@ -390,7 +390,7 @@ def build_usage_event(
     elapsed_val = round(float(elapsed_seconds), 3) if elapsed_seconds is not None else None
     mode_clean = (app_mode or "unknown").strip().lower()
     tl_clean = (thinking_level or "").strip().lower() or None
-    aid_val = str(attempt_id).strip() if attempt_id else str(uuid.uuid4())
+    aid_val = str(attempt_id or "").strip() or str(uuid.uuid4())
     queries_val = [str(q) for q in web_search_queries] if web_search_queries is not None else []
 
     provider_clean = (provider or "gemini").strip().lower()
