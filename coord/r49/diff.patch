@@ -1,0 +1,368 @@
+diff --git a/.gitignore b/.gitignore
+index e8ef771..06e6889 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,4 +1,6 @@
+-.env
++.env*
++*.env.bak*
++!.env.example
+ .venv/
+ __pycache__/
+ *.pyc
+diff --git a/docs/STATE.md b/docs/STATE.md
+index e4e86f5..b4c866d 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -14,6 +14,7 @@
+ 3. Кэш — JSON с ключом по хэшу промпта: любая правка текста промпта обнуляет кэш.
+ 
+ ## Дорожная карта (порядок)
++- r49 — adapt с явными ADAPT_IDS без force выгружает существующие draft и новые ID с учётом исключений. DRY_RUN и PILOT показывают количество без файла ID.
+ - r48 — SOURCE_OVERLAP от 8 слов без стандартных фраз, чисел и единиц. Причины в run.log и summary.md, JSON при OVERLAP_REPAIR_DEBUG=1. CHECKS c15 сбрасывает основной кэш, возможны повторные платные вызовы.
+ - r47 — adapt (Gemini/DeepSeek) исправляет совпадения один раз при OVERLAP_REPAIR=1 и OVERLAP_REPAIR_MIN_WORDS=8 по умолчанию. CHECKS c14 сбрасывает основной кэш, возможны повторные платные вызовы. Ответы исправления v1 кэшируются отдельно.
+ - r46 — v3_8 и CHECKS c13 меняют ключ кэша. В adapt SOURCE_OVERLAP предупреждает от 8 слов без пропуска рецепта, офлайн-проверка доступна в tools/scan_source_overlap.py.
+diff --git a/rewr-transl.py b/rewr-transl.py
+index eb1681f..2fbcd1a 100644
+--- a/rewr-transl.py
++++ b/rewr-transl.py
+@@ -1314,7 +1314,7 @@ class SessionCostTracker:
+         attempt_id: str | None = None,
+     ) -> str:
+         import uuid as _uuid
+-        aid = str(attempt_id).strip() if attempt_id else str(_uuid.uuid4())
++        aid = str(attempt_id or "").strip() or str(_uuid.uuid4())
+         from datetime import timezone
+         from tools.hub_usage_ledger import estimate_prompt_cost_usd
+         instant = datetime.now(timezone.utc)
+@@ -1831,6 +1831,25 @@ def build_adapt_select(
+     return sql, tuple(params)
+ 
+ 
++def fetch_adapt_drafts(connection, market, locale, recipe_ids, exclude_ids):
++    """Map source IDs to committed draft IDs independently of the new-row limit."""
++    requested = sorted(set(recipe_ids) - set(exclude_ids))
++    if not requested:
++        return {}
++    placeholders = ", ".join("?" for _ in requested)
++    cursor = connection.cursor(dictionary=True)
++    try:
++        cursor.execute(
++            "SELECT recipe_id, id FROM recipe_rewrite WHERE market = ? AND locale = ? "
++            "AND variant_type = 'rewrite' AND status = 'draft' "
++            f"AND recipe_id IN ({placeholders}) ORDER BY recipe_id",
++            (market, locale, *requested),
++        )
++        return {int(row["recipe_id"]): int(row["id"]) for row in cursor.fetchall()}
++    finally:
++        cursor.close()
++
++
+ def fetch_adapt_rows(
+     connection: mariadb.Connection,
+     market: str,
+@@ -3561,6 +3580,8 @@ def main() -> int:
+     pilot_records_by_id: dict[int, dict[str, Any]] = {}
+     pilot_usage_by_id: dict[int, dict[str, Any]] = {}
+ 
++    resume = bool(adapt_ids_list) and not ADAPT_FORCE
++    resume_file_ready = False
+     if APP_MODE == "adapt":
+         adapt_rows = fetch_adapt_rows(
+             connection,
+@@ -3573,6 +3594,12 @@ def main() -> int:
+             exclude_ids=adapt_exclude_list,
+         )
+         adapt_found_ids = [int(r["recipe_id"]) for r in adapt_rows]
++        if resume:
++            # The anti-join already proved these source IDs have no rewrite.
++            remaining = set(adapt_ids_list) - set(adapt_found_ids)
++            drafts = fetch_adapt_drafts(connection, ADAPT_MARKET, ADAPT_LOCALE,
++                                        remaining, adapt_exclude_list)
++            adapt_processed_ids.extend(drafts)
+         eligible_adapt_rows: list[dict[str, Any]] = []
+         skipped_csv: list[tuple[dict, RewrittenRecipe | None, int | None, str]] = []
+         for r in adapt_rows:
+@@ -3629,7 +3656,7 @@ def main() -> int:
+     stop_exit_code = 0
+     retry_var = "TRANSLATE_IDS" if APP_MODE == "translate" else ("ADAPT_IDS" if APP_MODE == "adapt" else "REWRITE_IDS")
+     ignore_quota = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
+-    if not check_wave_quota(
++    if (not resume or total_recipes) and not check_wave_quota(
+         total_recipes,
+         ACTIVE_MODEL,
+         ignore_quota=ignore_quota,
+@@ -3656,6 +3683,15 @@ def main() -> int:
+         )
+ 
+     try:
++        if resume:
++            LOGGER.info(f"resume: уже записано {len(drafts)}")
++            if not DRY_RUN and not PILOT_MODE:
++                ids_out_file.parent.mkdir(parents=True, exist_ok=True)
++                # A retry can reuse the same second-resolution filename.
++                ids_out_file.write_text("".join(f"{rid}\n" for rid in drafts.values()),
++                                        encoding="utf-8", newline="\n")
++                total_saved_ids = len(drafts)
++                resume_file_ready = True
+         for batch_number, batch_ids in enumerate(batches, start=1):
+             budget_used = SESSION_TRACKER.cost_with_reserves_usd() if MAX_RUN_COST_USD > 0 else 0.0
+             if check_cost_limit(budget_used, MAX_RUN_COST_USD):
+@@ -4315,7 +4351,9 @@ def main() -> int:
+         else:
+             LOGGER.info("=== РАСХОДЫ НА API (СЕАНС) ===")
+             LOGGER.info("Все данные взяты из кэша. Запросов к API не было. Потрачено: $0.0000 USD")
+-        if not DRY_RUN and not PILOT_MODE and total_saved_ids > 0:
++        if resume and (DRY_RUN or PILOT_MODE):
++            LOGGER.info(f"Было бы выгружено ID: {len(drafts) + processed_recipes_total}")
++        if not DRY_RUN and not PILOT_MODE and (total_saved_ids > 0 or resume_file_ready):
+             LOGGER.info(f"Файл ID для cost-nutrients: {ids_out_file} ({total_saved_ids} ID)")
+         if PILOT_MODE:
+             for m_rid in invalid_servings_ids:
+diff --git a/tests/test_r49_resume.py b/tests/test_r49_resume.py
+new file mode 100644
+index 0000000..ba48d05
+--- /dev/null
++++ b/tests/test_r49_resume.py
+@@ -0,0 +1,151 @@
++﻿"""Offline adapt retries with a mocked MariaDB cursor and model."""
++import importlib.util
++import os
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++from tools.wave_helper import write_wave_summary
++
++spec = importlib.util.spec_from_file_location("rw49", ROOT / "rewr-transl.py")
++rw = importlib.util.module_from_spec(spec)
++sys.modules[spec.name] = rw
++with patch("dotenv.load_dotenv"), patch.dict(os.environ, {
++        "APP_MODE": "adapt", "LLM_PROVIDER": "deepseek", "DRY_RUN": "true"}, clear=True):
++    spec.loader.exec_module(rw)
++
++
++class ResumeTests(unittest.TestCase):
++    def setUp(self):
++        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
++        self.db = Mock()
++        self.cursor = self.db.cursor.return_value
++        self.cursor.execute.side_effect = self.select
++        self.stored = {}
++        self.pending = {}
++        self.db.commit.side_effect = lambda: self.stored.update(self.pending)
++        self.api = Mock(side_effect=self.generate)
++        self.asked = []
++        self.ids = list(range(1, 42))
++        self.enterContext(patch.multiple(
++            rw, get_db_connection=Mock(return_value=self.db), DRY_RUN=False,
++            IDS_OUT_DIR=self.root, CACHE_DIR=self.root, CACHE_TTL_DAYS=0,
++            CSV_LOG_FILE=self.root / "log.csv", MAX_RUN_COST_USD=0,
++            resolve_deepseek_api_key=Mock(return_value="mock"), DeepSeekClient=Mock(),
++            check_wave_quota=Mock(return_value=True), SLEEP_BETWEEN_REQUESTS=0,
++            call_api_with_retries=self.api, STRICT_REWRITE_CHECKS=False,
++            validate_and_fix_rewrite=Mock(return_value=[]), repair_overlap=Mock(return_value=None),
++            save_adapted_recipe=Mock(side_effect=self.save), write_pilot_outputs=Mock(return_value=("p", "c")),
++            SESSION_TRACKER=rw.SessionCostTracker(), ADAPT_LIMIT=100, FETCH_SIZE=10))
++
++    def select(self, sql, params):
++        self.assertEqual(params[:2], (rw.ADAPT_MARKET, rw.ADAPT_LOCALE))
++        self.assertIn("variant_type = 'rewrite'", sql)
++        if "FROM recipe_rewrite" in sql:
++            self.assertIn("market = ? AND locale = ?", sql)
++            self.assertIn("status = 'draft'", sql)
++            self.assertIn("recipe_id IN", sql)
++            rows = [dict(recipe_id=i, id=1000+i) for i in params[2:]
++                    if self.stored.get(i) == "draft"]
++        else:
++            self.assertIn("FROM recipes3", sql)
++            self.assertEqual("w.id IS NULL" in sql, not rw.ADAPT_FORCE)
++            rows = [dict(recipe_id=i, dish_name="Eggs", ingredients_list="2 eggs",
++                         cooking_instructions="Cook eggs.", serves=2, dish_type="main",
++                         prep_time_minutes=5, cook_time_minutes=10)
++                    for i in self.ids if i not in self.stored and i not in self.exclude]
++        self.cursor.fetchall.return_value = rows
++
++    def generate(self, fn, rows, prompt, **kwargs):
++        ids = [row["recipe_id"] for row in rows]
++        self.asked.extend(ids)
++        results = [dict(rewrite_row_id=i, servings=2, ingredients_list="2 eggs",
++                        cooking_instructions="Fry eggs.") for i in ids]
++        return [(ids, SimpleNamespace(parsed=dict(results=results)))]
++
++    def save(self, connection, row, *args, **kwargs):
++        i = row["recipe_id"]
++        self.pending[i] = "draft"
++        return 1000+i, "OK"
++
++    def wave(self, exclude=(), **options):
++        self.exclude = exclude
++        with patch.multiple(rw, ADAPT_IDS_RAW=",".join(map(str, self.ids)),
++                            ADAPT_EXCLUDE_IDS_RAW=",".join(map(str, exclude)), **options):
++            with self.assertLogs(rw.LOGGER, "INFO") as logs:
++                rc = rw.main()
++        self.log = "\n".join(logs.output)
++        self.assertEqual(rc, 0, self.log)
++        return list(self.root.glob("rewrite_ids_adapt_*.txt"))
++
++    def test_all_drafts(self):
++        self.stored = dict.fromkeys(self.ids, "draft")
++        self.ids.append(1)
++        path, = self.wave()
++        self.assertEqual(path.read_text().splitlines(), [str(i) for i in range(1001, 1042)])
++        self.api.assert_not_called()
++        rw.save_adapted_recipe.assert_not_called()
++        self.assertIn(f"Файл ID для cost-nutrients: {path} (41 ID)", self.log)
++        log = self.root / "run.log"
++        log.write_text(self.log, encoding="utf-8")
++        summary = write_wave_summary(self.root / "summary.md", log, {"APP_MODE": "adapt"}, 0, "ts")
++        self.assertEqual(summary.read_text(encoding="utf-8").count("resume: уже записано 41"), 1)
++
++    def test_mixed_then_lost_txt_after_commit(self):
++        self.stored = dict.fromkeys(self.ids[:20], "draft")
++        path, = self.wave()
++        self.assertEqual(self.asked, self.ids[20:], self.log)
++        expected = [str(1000+i) for i in self.ids]
++        self.assertEqual(path.read_text().splitlines(), expected, self.log)
++        self.assertEqual(len(self.stored), 41)
++        path.unlink()
++        self.api.reset_mock()
++        restored, = self.wave()
++        self.api.assert_not_called()
++        self.assertEqual(restored.read_text().splitlines(), expected)
++
++    def test_status_exclude_and_empty(self):
++        self.ids = [1, 2, 3, 4]
++        self.stored = {1: "active", 2: "archived", 3: "draft", 4: "draft"}
++        path, = self.wave(exclude=[4])
++        self.assertEqual(path.read_bytes(), b"1003\n")
++        path.unlink()
++        empty, = self.wave(exclude=[3, 4])
++        self.assertEqual(empty.read_bytes(), b"")
++        self.assertIn(f"Файл ID для cost-nutrients: {empty} (0 ID)", self.log)
++        self.api.assert_not_called()
++
++    def test_previews(self):
++        self.stored = dict.fromkeys(self.ids, "draft")
++        for mode in ("DRY_RUN", "PILOT_MODE"):
++            self.assertFalse(self.wave(**{mode: True}))
++            self.assertIn("Было бы выгружено ID: 41", self.log)
++
++    def test_force_and_implicit_selection(self):
++        with patch.object(rw, "fetch_adapt_drafts") as lookup, patch.object(
++                rw, "write_force_report", return_value=("md", "csv")):
++            self.stored = dict.fromkeys(self.ids, "draft")
++            self.assertFalse(self.wave(ADAPT_FORCE=True))
++            self.ids = []
++            self.assertFalse(self.wave())
++            lookup.assert_not_called()
++
++    def test_ledger_attempts_across_runs(self):
++        with patch.object(rw, "append_usage_event", create=True) as append:
++            for run in ("one", "two"):
++                tracker = rw.SessionCostTracker()
++                tracker.set_run_context("mock", "", "", "adapt", False, run)
++                tracker.record_attempt(rw.ACTIVE_MODEL, attempt_id=" ")
++        events = [call.args[0] for call in append.call_args_list]
++        self.assertEqual(len(events), 2)
++        self.assertTrue(all(e["consumer"] == "rewrite" and e["attempt_id"].strip() for e in events))
++        self.assertNotEqual(events[0]["attempt_id"], events[1]["attempt_id"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_run_wave_ids_out.py b/tests/test_run_wave_ids_out.py
+index ee015d5..0ba2db8 100644
+--- a/tests/test_run_wave_ids_out.py
++++ b/tests/test_run_wave_ids_out.py
+@@ -1,7 +1,7 @@
+ """Тесты r33 для tools/run_wave.ps1:
+ - Python берётся строго из venv (ошибка при отсутствии, без отката на PATH);
+ - -IdsOut создаёт файл с вставленными recipe_rewrite.id (UTF-8 без BOM) и печатает путь;
+-- в dry-run -IdsOut пишет пустой файл;
++- в dry-run adapt с явными ID -IdsOut не создаёт файл;
+ - при -Live с 0 вставок -IdsOut пишет пустой файл;
+ - без -IdsOut файл не создаётся и поведение прежнее;
+ - fallback по mtime (только с -AllowNewestFallback), если rewr-transl.py завершился после записи rewrite_ids_adapt_*.txt без финальной строки в логе.
+@@ -140,7 +140,7 @@ print("2026-12-21 12:00:02 | INFO | ИТОГО потрачено (оценка)
+             f"rc={proc_no_param.returncode} out={proc_no_param.stdout!r} err={proc_no_param.stderr!r}",
+         )
+ 
+-        # 5. DRY_RUN с -IdsOut: пишет пустой файл и не копирует старый rewrite_ids_adapt_*.txt
++        # 5. DRY_RUN с явными ID не публикует -IdsOut
+         ids_out_dry = tmp_path / "dry_nested" / "out_dry.txt"
+         proc_dry = run_ps(
+             ps1_live_ok,
+@@ -149,11 +149,10 @@ print("2026-12-21 12:00:02 | INFO | ИТОГО потрачено (оценка)
+         )
+         raw_dry = ids_out_dry.read_bytes() if ids_out_dry.is_file() else b"MISSING"
+         check(
+-            "test_run_wave_ids_out_dry_run_writes_empty_file",
++            "test_run_wave_ids_out_dry_run_no_file",
+             proc_dry.returncode == 0
+-            and ids_out_dry.is_file()
+-            and raw_dry == b""
+-            and f"Файл ID для cost-nutrients: {ids_out_dry}" in (proc_dry.stdout or ""),
++            and not ids_out_dry.exists()
++            and f"Файл ID для cost-nutrients: {ids_out_dry}" not in (proc_dry.stdout or ""),
+             f"rc={proc_dry.returncode} bytes={raw_dry!r} out={proc_dry.stdout!r} err={proc_dry.stderr!r}",
+         )
+ 
+diff --git a/tools/hub_usage_ledger.py b/tools/hub_usage_ledger.py
+index 7fbcdbc..b44f7d4 100644
+--- a/tools/hub_usage_ledger.py
++++ b/tools/hub_usage_ledger.py
+@@ -390,7 +390,7 @@ def build_usage_event(
+     elapsed_val = round(float(elapsed_seconds), 3) if elapsed_seconds is not None else None
+     mode_clean = (app_mode or "unknown").strip().lower()
+     tl_clean = (thinking_level or "").strip().lower() or None
+-    aid_val = str(attempt_id).strip() if attempt_id else str(uuid.uuid4())
++    aid_val = str(attempt_id or "").strip() or str(uuid.uuid4())
+     queries_val = [str(q) for q in web_search_queries] if web_search_queries is not None else []
+ 
+     provider_clean = (provider or "gemini").strip().lower()
+diff --git a/tools/run_wave.ps1 b/tools/run_wave.ps1
+index 9945c3f..51b205b 100644
+--- a/tools/run_wave.ps1
++++ b/tools/run_wave.ps1
+@@ -144,7 +144,8 @@ if (-not $Live -and $exitCode -eq 0) {
+     Set-Content -Path $dryMarker -Value $ts -Encoding utf8
+ }
+ 
+-if ($IdsOut) {
++$resumePreview = $Mode -eq "adapt" -and $prep.env.ADAPT_IDS -and -not $Force -and (-not $Live -or $Pilot)
++if ($IdsOut -and -not $resumePreview) {
+     $idsOutFull = if ([System.IO.Path]::IsPathRooted($IdsOut)) {
+         [System.IO.Path]::GetFullPath($IdsOut)
+     } else {
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index 74c23f1..f8496de 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -4,6 +4,7 @@
+     "tests\test_units_golden.py",
+     "tests\test_units_de.py",
+     "tests\test_adapt.py",
++    "tests\test_r49_resume.py",
+     "tests\test_scale_choice.py",
+     "tests\test_recipe_refs.py",
+     "tests\test_force_backup.py",
+diff --git a/tools/wave_helper.py b/tools/wave_helper.py
+index f85f341..b4788f9 100644
+--- a/tools/wave_helper.py
++++ b/tools/wave_helper.py
+@@ -288,6 +288,9 @@ def write_wave_summary(
+     if env.get("PILOT_MODE") == "1":
+         lines.append("- Пилот (`PILOT_MODE`): `1` (без записи в БД)")
+     from collections import Counter
++    resume = re.search(r"resume: уже записано \d+", log_text)
++    if resume:
++        lines.append("- " + resume.group())
+     repair = re.search(r"overlap_repair: вызовов \d+, исправлено \d+, остаток \d+", log_text)
+     if repair:
+         lines.append("- " + repair.group())
