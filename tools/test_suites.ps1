@@ -4,6 +4,7 @@
     "tests\test_units_golden.py",
     "tests\test_units_de.py",
     "tests\test_adapt.py",
+    "tests\test_r49_resume.py",
     "tests\test_scale_choice.py",
     "tests\test_recipe_refs.py",
     "tests\test_force_backup.py",
