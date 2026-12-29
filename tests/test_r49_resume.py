@@ -1,4 +1,4 @@
-﻿"""Offline adapt retries with a mocked MariaDB cursor and model."""
+"""Offline adapt retries with a mocked MariaDB cursor and model."""
 import importlib.util
 import os
 import sys
