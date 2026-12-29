@@ -1831,6 +1831,25 @@ def build_adapt_select(
     return sql, tuple(params)
 
 
+def fetch_adapt_drafts(connection, market, locale, recipe_ids, exclude_ids):
+    """Map source IDs to committed draft IDs independently of the new-row limit."""
+    requested = sorted(set(recipe_ids) - set(exclude_ids))
+    if not requested:
+        return {}
+    placeholders = ", ".join("?" for _ in requested)
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            "SELECT recipe_id, id FROM recipe_rewrite WHERE market = ? AND locale = ? "
+            "AND variant_type = 'rewrite' AND status = 'draft' "
+            f"AND recipe_id IN ({placeholders}) ORDER BY recipe_id",
+            (market, locale, *requested),
+        )
+        return {int(row["recipe_id"]): int(row["id"]) for row in cursor.fetchall()}
+    finally:
+        cursor.close()
+
+
 def fetch_adapt_rows(
     connection: mariadb.Connection,
     market: str,
@@ -3561,6 +3580,12 @@ def main() -> int:
     pilot_records_by_id: dict[int, dict[str, Any]] = {}
     pilot_usage_by_id: dict[int, dict[str, Any]] = {}
 
+    resume = bool(adapt_ids_list) and not ADAPT_FORCE
+    resume_file_ready = False
+    if resume:
+        drafts = fetch_adapt_drafts(connection, ADAPT_MARKET, ADAPT_LOCALE,
+                                    adapt_ids_list, adapt_exclude_list)
+        adapt_processed_ids.extend(drafts)
     if APP_MODE == "adapt":
         adapt_rows = fetch_adapt_rows(
             connection,
@@ -3629,7 +3654,7 @@ def main() -> int:
     stop_exit_code = 0
     retry_var = "TRANSLATE_IDS" if APP_MODE == "translate" else ("ADAPT_IDS" if APP_MODE == "adapt" else "REWRITE_IDS")
     ignore_quota = os.getenv("WAVE_IGNORE_QUOTA", "0").strip().lower() in ("1", "true", "yes")
-    if not check_wave_quota(
+    if (not resume or total_recipes) and not check_wave_quota(
         total_recipes,
         ACTIVE_MODEL,
         ignore_quota=ignore_quota,
@@ -3656,6 +3681,15 @@ def main() -> int:
         )
 
     try:
+        if resume:
+            LOGGER.info(f"resume: уже записано {len(drafts)}")
+            if not DRY_RUN and not PILOT_MODE:
+                ids_out_file.parent.mkdir(parents=True, exist_ok=True)
+                # A retry can reuse the same second-resolution filename.
+                ids_out_file.write_text("".join(f"{rid}\n" for rid in drafts.values()),
+                                        encoding="utf-8", newline="\n")
+                total_saved_ids = len(drafts)
+                resume_file_ready = True
         for batch_number, batch_ids in enumerate(batches, start=1):
             budget_used = SESSION_TRACKER.cost_with_reserves_usd() if MAX_RUN_COST_USD > 0 else 0.0
             if check_cost_limit(budget_used, MAX_RUN_COST_USD):
@@ -4315,7 +4349,9 @@ def main() -> int:
         else:
             LOGGER.info("=== РАСХОДЫ НА API (СЕАНС) ===")
             LOGGER.info("Все данные взяты из кэша. Запросов к API не было. Потрачено: $0.0000 USD")
-        if not DRY_RUN and not PILOT_MODE and total_saved_ids > 0:
+        if resume and (DRY_RUN or PILOT_MODE):
+            LOGGER.info(f"Было бы выгружено ID: {len(drafts) + processed_recipes_total}")
+        if not DRY_RUN and not PILOT_MODE and (total_saved_ids > 0 or resume_file_ready):
             LOGGER.info(f"Файл ID для cost-nutrients: {ids_out_file} ({total_saved_ids} ID)")
         if PILOT_MODE:
             for m_rid in invalid_servings_ids:

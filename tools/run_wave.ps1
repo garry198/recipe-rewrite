@@ -144,7 +144,8 @@ if (-not $Live -and $exitCode -eq 0) {
     Set-Content -Path $dryMarker -Value $ts -Encoding utf8
 }
 
-if ($IdsOut) {
+$resumePreview = $Mode -eq "adapt" -and $prep.env.ADAPT_IDS -and -not $Force -and (-not $Live -or $Pilot)
+if ($IdsOut -and -not $resumePreview) {
     $idsOutFull = if ([System.IO.Path]::IsPathRooted($IdsOut)) {
         [System.IO.Path]::GetFullPath($IdsOut)
     } else {

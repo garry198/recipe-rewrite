@@ -288,6 +288,9 @@ def write_wave_summary(
     if env.get("PILOT_MODE") == "1":
         lines.append("- Пилот (`PILOT_MODE`): `1` (без записи в БД)")
     from collections import Counter
+    resume = re.search(r"resume: уже записано \d+", log_text)
+    if resume:
+        lines.append("- " + resume.group())
     repair = re.search(r"overlap_repair: вызовов \d+, исправлено \d+, остаток \d+", log_text)
     if repair:
         lines.append("- " + repair.group())

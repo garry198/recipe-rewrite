@@ -1,7 +1,7 @@
 """Тесты r33 для tools/run_wave.ps1:
 - Python берётся строго из venv (ошибка при отсутствии, без отката на PATH);
 - -IdsOut создаёт файл с вставленными recipe_rewrite.id (UTF-8 без BOM) и печатает путь;
-- в dry-run -IdsOut пишет пустой файл;
+- в dry-run adapt с явными ID -IdsOut не создаёт файл;
 - при -Live с 0 вставок -IdsOut пишет пустой файл;
 - без -IdsOut файл не создаётся и поведение прежнее;
 - fallback по mtime (только с -AllowNewestFallback), если rewr-transl.py завершился после записи rewrite_ids_adapt_*.txt без финальной строки в логе.
@@ -140,7 +140,7 @@ print("2026-12-21 12:00:02 | INFO | ИТОГО потрачено (оценка)
             f"rc={proc_no_param.returncode} out={proc_no_param.stdout!r} err={proc_no_param.stderr!r}",
         )
 
-        # 5. DRY_RUN с -IdsOut: пишет пустой файл и не копирует старый rewrite_ids_adapt_*.txt
+        # 5. DRY_RUN с явными ID не публикует -IdsOut
         ids_out_dry = tmp_path / "dry_nested" / "out_dry.txt"
         proc_dry = run_ps(
             ps1_live_ok,
@@ -149,11 +149,10 @@ print("2026-12-21 12:00:02 | INFO | ИТОГО потрачено (оценка)
         )
         raw_dry = ids_out_dry.read_bytes() if ids_out_dry.is_file() else b"MISSING"
         check(
-            "test_run_wave_ids_out_dry_run_writes_empty_file",
+            "test_run_wave_ids_out_dry_run_no_file",
             proc_dry.returncode == 0
-            and ids_out_dry.is_file()
-            and raw_dry == b""
-            and f"Файл ID для cost-nutrients: {ids_out_dry}" in (proc_dry.stdout or ""),
+            and not ids_out_dry.exists()
+            and f"Файл ID для cost-nutrients: {ids_out_dry}" not in (proc_dry.stdout or ""),
             f"rc={proc_dry.returncode} bytes={raw_dry!r} out={proc_dry.stdout!r} err={proc_dry.stderr!r}",
         )
 
