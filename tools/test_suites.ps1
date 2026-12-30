@@ -5,6 +5,7 @@
     "tests\test_units_de.py",
     "tests\test_adapt.py",
     "tests\test_r49_resume.py",
+    "tests\test_r50_run_tests.py",
     "tests\test_scale_choice.py",
     "tests\test_recipe_refs.py",
     "tests\test_force_backup.py",
