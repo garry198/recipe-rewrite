@@ -2,14 +2,10 @@ diff --git a/docs/STATE.md b/docs/STATE.md
 index b4c866d..9393372 100644
 --- a/docs/STATE.md
 +++ b/docs/STATE.md
-@@ -14,6 +14,7 @@
- 3. Кэш — JSON с ключом по хэшу промпта: любая правка текста промпта обнуляет кэш.
- 
+@@ -16,2 +16,3 @@
  ## Дорожная карта (порядок)
 +- r50 — `tools/run_tests.ps1` запускает все наборы из `tools/test_suites.ps1`, выводит общий итог проверок и возвращает 1 при сбое.
  - r49 — adapt с явными ADAPT_IDS без force выгружает существующие draft и новые ID с учётом исключений. DRY_RUN и PILOT показывают количество без файла ID.
- - r48 — SOURCE_OVERLAP от 8 слов без стандартных фраз, чисел и единиц. Причины в run.log и summary.md, JSON при OVERLAP_REPAIR_DEBUG=1. CHECKS c15 сбрасывает основной кэш, возможны повторные платные вызовы.
- - r47 — adapt (Gemini/DeepSeek) исправляет совпадения один раз при OVERLAP_REPAIR=1 и OVERLAP_REPAIR_MIN_WORDS=8 по умолчанию. CHECKS c14 сбрасывает основной кэш, возможны повторные платные вызовы. Ответы исправления v1 кэшируются отдельно.
 diff --git a/tests/test_r50_run_tests.py b/tests/test_r50_run_tests.py
 new file mode 100644
 index 0000000..8a18441
@@ -159,11 +155,7 @@ diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
 index f8496de..0b4ebf3 100644
 --- a/tools/test_suites.ps1
 +++ b/tools/test_suites.ps1
-@@ -5,6 +5,7 @@
-     "tests\test_units_de.py",
-     "tests\test_adapt.py",
+@@ -7,2 +7,3 @@
      "tests\test_r49_resume.py",
 +    "tests\test_r50_run_tests.py",
      "tests\test_scale_choice.py",
-     "tests\test_recipe_refs.py",
-     "tests\test_force_backup.py",
