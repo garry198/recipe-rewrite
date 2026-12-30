@@ -1,0 +1,169 @@
+diff --git a/docs/STATE.md b/docs/STATE.md
+index b4c866d..9393372 100644
+--- a/docs/STATE.md
++++ b/docs/STATE.md
+@@ -14,6 +14,7 @@
+ 3. Кэш — JSON с ключом по хэшу промпта: любая правка текста промпта обнуляет кэш.
+ 
+ ## Дорожная карта (порядок)
++- r50 — `tools/run_tests.ps1` запускает все наборы из `tools/test_suites.ps1`, выводит общий итог проверок и возвращает 1 при сбое.
+ - r49 — adapt с явными ADAPT_IDS без force выгружает существующие draft и новые ID с учётом исключений. DRY_RUN и PILOT показывают количество без файла ID.
+ - r48 — SOURCE_OVERLAP от 8 слов без стандартных фраз, чисел и единиц. Причины в run.log и summary.md, JSON при OVERLAP_REPAIR_DEBUG=1. CHECKS c15 сбрасывает основной кэш, возможны повторные платные вызовы.
+ - r47 — adapt (Gemini/DeepSeek) исправляет совпадения один раз при OVERLAP_REPAIR=1 и OVERLAP_REPAIR_MIN_WORDS=8 по умолчанию. CHECKS c14 сбрасывает основной кэш, возможны повторные платные вызовы. Ответы исправления v1 кэшируются отдельно.
+diff --git a/tests/test_r50_run_tests.py b/tests/test_r50_run_tests.py
+new file mode 100644
+index 0000000..8a18441
+--- /dev/null
++++ b/tests/test_r50_run_tests.py
+@@ -0,0 +1,66 @@
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++
++class TestRunner(unittest.TestCase):
++    def run_suites(self, *sources):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp) / "fake project"
++            tools = root / "tools"
++            tools.mkdir(parents=True)
++            runner = tools / "run_tests.ps1"
++            shutil.copyfile(Path(__file__).resolve().parents[1] / "tools" / runner.name, runner)
++            names = []
++            for i, source in enumerate(sources):
++                name = f"suite{i}.py"
++                (root / name).write_text(source, encoding="utf-8")
++                names.append(repr(name))
++            (tools / "test_suites.ps1").write_text("@(" + ",".join(names) + ")", encoding="ascii")
++            result = subprocess.run(
++                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
++                 "-File", str(runner), "-Python", sys.executable],
++                cwd=tmp, capture_output=True, encoding="utf-8", timeout=45,
++            )
++            lines = result.stdout.splitlines()
++            self.assertTrue(lines, result.stderr)
++            self.assertNotRegex("\n".join(lines[:-1]), r"\d+ (passed|failed)")
++            self.assertEqual(len(re.findall(r"(?m)^suite\d+\.py exit=", result.stdout)),
++                             len(sources), result.stdout)
++            return result.returncode, lines[-1], result.stdout
++
++    def test_success(self):
++        code, summary, _ = self.run_suites(
++            "print('OK one\\nOK two')",
++            "import sys; print('Ran 4 tests in 0s\\n\\nOK', file=sys.stderr)",
++        )
++        self.assertEqual((code, summary), (0, "6 passed"))
++
++    def test_continue_after_failure(self):
++        code, summary, output = self.run_suites(
++            "print('OK one\\nFAIL ошибка\\nFAIL two\\n99 passed, 8 failed'); exit(7)",
++            "print('OK later\\nOK last')",
++        )
++        self.assertIn("ошибка", output)
++        self.assertIn("suite0.py exit=7", output)
++        self.assertIn("suite1.py exit=0", output)
++        self.assertEqual((code, summary), (1, "2 failed, 3 passed"))
++
++    def test_fallback(self):
++        code, summary, _ = self.run_suites("pass", "raise SystemExit(3)")
++        self.assertEqual((code, summary), (1, "1 failed, 1 passed"))
++
++    def test_unittest_errors(self):
++        code, summary, _ = self.run_suites(
++            "import sys; print('FAIL: case\\nRan 5 tests in 0s\\n\\n"
++            "FAILED (failures=2, errors=1)', file=sys.stderr); sys.exit(1)"
++        )
++        self.assertEqual((code, summary), (1, "3 failed, 2 passed"))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/run_tests.ps1 b/tools/run_tests.ps1
+new file mode 100644
+index 0000000..d4710a3
+--- /dev/null
++++ b/tools/run_tests.ps1
+@@ -0,0 +1,67 @@
++param(
++    [string]$Python = (Join-Path $PSScriptRoot '..\..\..\shared\.venv\Scripts\python.exe')
++)
++
++$ErrorActionPreference = 'Stop'
++$utf8 = [Text.UTF8Encoding]::new($false)
++$oldEncoding = [Console]::OutputEncoding
++$oldIO = $env:PYTHONIOENCODING
++$passed = $failed = $status = 0
++
++function Measure-Suite([string]$Log, [int]$Code) {
++    # unittest includes a final OK or individual FAIL headers. Count only once.
++    if ($Log -cmatch '(?m)^Ran (\d+) tests?\b') {
++        $total = [int]$Matches[1]
++        $bad = 0
++        if ($Log -cmatch '(?m)^FAILED \(([^)]+)\)') {
++            foreach ($item in [regex]::Matches($Matches[1], '(?:failures|errors|unexpected successes)=(\d+)')) {
++                $bad += [int]$item.Groups[1].Value
++            }
++        }
++        if ($Code -ne 0) { $bad = [Math]::Max(1, $bad) }
++        $good = [Math]::Max(0, $total - $bad)
++    } else {
++        $good = [regex]::Matches($Log, '(?m)^OK\b').Count
++        $bad = [regex]::Matches($Log, '(?m)^FAIL\b').Count
++        if ($Code -ne 0) { $bad = [Math]::Max(1, $bad) }
++        elseif ($good + $bad -eq 0) { $good = 1 }
++    }
++    return $good, $bad
++}
++
++Push-Location (Split-Path -Parent $PSScriptRoot)
++try {
++    [Console]::OutputEncoding = $utf8
++    $env:PYTHONIOENCODING = 'utf-8'
++    $suites = & "$PSScriptRoot\test_suites.ps1"
++    if (!$suites) { throw 'Empty test suite list' }
++    foreach ($suite in $suites) {
++        try {
++            # Windows PowerShell wraps native stderr in ErrorRecord objects.
++            $ErrorActionPreference = 'Continue'
++            $lines = & $Python $suite 2>&1
++            $code = $LASTEXITCODE
++            $log = $lines -join "`n"
++        } catch {
++            $code = 1
++            $log = $_.Exception.Message
++        } finally {
++            $ErrorActionPreference = 'Stop'
++        }
++        $good, $bad = Measure-Suite $log $code
++        $passed += $good
++        $failed += $bad
++        "$suite exit=$code ok=$good fail=$bad"
++        if ($code -ne 0) {
++            $status = 1
++            $log -replace '(\d+)\s+(passed|failed)', '$1 [$2]'
++        }
++    }
++    if ($failed) { "$failed failed, $passed passed" }
++    else { "$passed passed" }
++} finally {
++    Pop-Location
++    $env:PYTHONIOENCODING = $oldIO
++    [Console]::OutputEncoding = $oldEncoding
++}
++exit $status
+diff --git a/tools/test_suites.ps1 b/tools/test_suites.ps1
+index f8496de..0b4ebf3 100644
+--- a/tools/test_suites.ps1
++++ b/tools/test_suites.ps1
+@@ -5,6 +5,7 @@
+     "tests\test_units_de.py",
+     "tests\test_adapt.py",
+     "tests\test_r49_resume.py",
++    "tests\test_r50_run_tests.py",
+     "tests\test_scale_choice.py",
+     "tests\test_recipe_refs.py",
+     "tests\test_force_backup.py",
